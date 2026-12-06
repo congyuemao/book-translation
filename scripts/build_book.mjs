@@ -167,6 +167,15 @@ if (reading) {
 // ---------- 渲染章节 ----------
 const expectBlocks = [];
 const noteCrossRefs = [];
+// 每段 Markdown 另渲染一份，供下面查符号残留。转义写出的 \* \_ \` \# 等是有意印出的符号，这一份里换成全角，不算残留。
+const LITERAL_MARKS = { '*': '＊', '_': '＿', '`': '｀', '#': '＃', '[': '［', ']': '］', '(': '（', ')': '）' };
+const markLiteral = token => { if (token.type === 'escape' && LITERAL_MARKS[token.text]) token.text = LITERAL_MARKS[token.text]; };
+const residueSources = [];
+function md(src, file, part, inline = false) {
+  const parse = inline ? marked.parseInline : marked.parse;
+  residueSources.push({ file, part, html: parse(src, { walkTokens: markLiteral }) });
+  return parse(src);
+}
 function renderChapter(c) {
   const parts = c.body.split(NOTES_HEADING);
   if (parts.length > 2) throw new Error(`${c.file} 有多个注释区`);
@@ -190,18 +199,18 @@ function renderChapter(c) {
       kept.push(text);
       return `⁠<a class="note-ref" id="ref-${c.id}-${kept.length}" href="#note-${c.id}-${kept.length}">[${kept.length}]</a>`;
     }).replaceAll(PENDING, '');
-    if (kept.length) notesHtml = `<section class="endnotes" aria-label="注释"><h2>注释</h2><ol>${kept.map((t, i) => `<li id="note-${c.id}-${i + 1}">${marked.parseInline(t)}</li>`).join('')}</ol></section>`;
+    if (kept.length) notesHtml = `<section class="endnotes" aria-label="注释"><h2>注释</h2><ol>${kept.map((t, i) => `<li id="note-${c.id}-${i + 1}">${md(t, c.file, '注释', true)}</li>`).join('')}</ol></section>`;
     for (const m of prose.matchAll(/[见参]注\s*\d+|注释\s*\d+|第\s*\d+\s*条注|译者说明|校注/g)) noteCrossRefs.push(`${c.file}：${m[0]}`);
   } else {
     prose = prose.replace(NOTE_REF, (match, a, b) => `\u2060<a class="note-ref" id="ref-${c.id}-${a || b}" href="#note-${c.id}-${a || b}">[${a || b}]</a>`);
     if (parts.length === 2) {
       let i = 0;
-      const notes = marked.parse(parts[1]).replace(/<li>/g, () => `<li id="note-${c.id}-${++i}">`)
+      const notes = md(parts[1], c.file, '注释').replace(/<li>/g, () => `<li id="note-${c.id}-${++i}">`)
         .replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
       notesHtml = `<section class="endnotes" aria-label="注释与引用"><h2>注释与引用</h2>${notes}</section>`;
     }
   }
-  let body = marked.parse(prose);
+  let body = md(prose, c.file, '正文');
   // 人名间隔号“·”两边不许断行（否则“·亚辛”会跑到行首）
   body = body.replace(/(?<=[㐀-鿿])·(?=[㐀-鿿])/g, '⁠·⁠');
   // 正文插图：相对路径依次在 zh/、source/、项目根目录下找，转成内嵌数据，PDF 和单文件 HTML 都带图
@@ -221,6 +230,33 @@ function renderChapter(c) {
   return `<section id="${c.id}" class="book-section ${c.kind}">${opener}<div class="chapter-body">${body}</div>${notesHtml}</section>`;
 }
 const renderedChapters = chapters.map(renderChapter);
+
+// ---------- Markdown 符号残留 ----------
+// 强调符号内侧紧挨中文标点、外侧又紧跟文字时（**一、巴贝夫。**最早），marked 认不出强调，星号会原样印进书里。
+// 扫各章渲染结果的纯文本：星号算 problems，其余（__、反引号、](、行首 #）算 warnings。
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+function plainText(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(style|script|pre|code)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/data:[^"'\s)]+/g, '')
+    .replace(/<\/?(?:p|li|ol|ul|h[1-6]|blockquote|div|section|header|table|tr|td|th|br|hr)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|lt|gt|quot|apos|nbsp));/gi, (m, d, x, n) => d ? String.fromCodePoint(+d) : x ? String.fromCodePoint(parseInt(x, 16)) : ENTITIES[n.toLowerCase()]);
+}
+const RESIDUE_MARKS = [[/\*+/g, 'problem'], [/_{2,}/g, 'warning'], [/`+/g, 'warning'], [/\]\(/g, 'warning'], [/^[ \t]*#+/gm, 'warning']];
+const markdownResidue = [];
+for (const { file, part, html } of residueSources) {
+  const text = plainText(html);
+  const found = [];
+  for (const [pattern, severity] of RESIDUE_MARKS) for (const m of text.matchAll(pattern)) {
+    const start = m.index, end = m.index + m[0].length;
+    const lineStart = text.lastIndexOf('\n', start) + 1, lineEnd = text.indexOf('\n', end) < 0 ? text.length : text.indexOf('\n', end);
+    found.push({ at: start, file, part, mark: m[0].trim(), severity, context: text.slice(Math.max(lineStart, start - 15), Math.min(lineEnd, end + 15)).trim() });
+  }
+  markdownResidue.push(...found.sort((a, b) => a.at - b.at).map(({ at, ...r }) => r));
+}
+const residueLines = (list, limit = 20) => [...list.slice(0, limit).map(r => `${r.file}（${r.part}）残留 ${r.mark}：「${r.context}」`),
+  ...(list.length > limit ? [`另有 ${list.length - limit} 处，见 markdownResidue`] : [])];
 
 // ---------- 封面、版权页、目录 ----------
 const coverDir = path.join(root, 'cover');
@@ -381,7 +417,11 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
   if (mobileOverflow) problems.push('HTML 在手机宽度下横向溢出');
+  const starResidue = markdownResidue.filter(r => r.severity === 'problem');
+  if (starResidue.length) problems.push(`正文或注释里有 ${starResidue.length} 处星号原样印了出来。常见原因是强调的闭合符号前有中文标点、后面又紧跟文字：**一、巴贝夫。**最早 要写成 **一、巴贝夫**。最早。闭合符号前的。？！可以用 booktool.py merge . --fix-emphasis 自动挪；确实要印星号的地方写 \\*`, ...residueLines(starResidue));
   const warnings = [];
+  const otherResidue = markdownResidue.filter(r => r.severity === 'warning');
+  if (otherResidue.length) warnings.push(`正文或注释里有 ${otherResidue.length} 处疑似没渲染的 Markdown 符号（__、反引号、](、行首 #），确实要印的写成转义（\\_ \\\` \\#）`, ...residueLines(otherResidue));
   if (backKind === 'none') warnings.push('没有封底（cover/back.html 或 cover/back.png）');
   if (noteCrossRefs.length) warnings.push(`阅读版去掉了注释和译者说明，这些地方还在提到它们，请改写：${noteCrossRefs.slice(0, 10).join('；')}`);
   if (audit?.statuses?.not_reviewed) warnings.push(`台账还有 ${audit.statuses.not_reviewed} 条引文没有核查`);
@@ -390,7 +430,7 @@ try {
   const validation = {
     status: problems.length ? 'failed' : 'passed', problems, warnings, fontSubset: fontNote, edition: reading ? 'reading' : 'full', ...report,
     chapters: chapters.length, noteRefs: dom.noteRefs, endnotes: dom.endnotes, pendingMarkers: reading ? 0 : pendingTotal,
-    readingExcluded, paginationPasses: passes, cover: coverKind, backCover: backKind, environment: { ...environment, browser: executablePath }, citationAudit: audit, removedTitleEchoes: removedEchoes,
+    markdownResidue, readingExcluded, paginationPasses: passes, cover: coverKind, backCover: backKind, environment: { ...environment, browser: executablePath }, citationAudit: audit, removedTitleEchoes: removedEchoes,
     pageMap, chapterHashes: Object.fromEntries(chapters.map(c => [c.file, c.sha256])),
     pdf: path.basename(pdfPath), html: path.basename(htmlPath), mergedMarkdown: 'zh_merged/book_zh.md', builtAt: new Date().toISOString(),
     visualInspection: '脚本不做目视检查，见 references/assembly.md',

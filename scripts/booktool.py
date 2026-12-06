@@ -988,6 +988,64 @@ def merged_status(root):
     return "stale" if sha(current) == load_merge_state(root).get("merged") else "edited"
 
 
+# 强调的闭合符号前是中文标点、后面又紧跟文字时（**一、巴贝夫。**最早），CommonMark 不认它是闭合符号，
+# 星号会原样印出来。merge --fix-emphasis 把闭合符号前的。？！挪到符号外面（**一、巴贝夫**。最早）。
+# 开头符号（理由。*只有*）不动：每行从左到右给星号配对，只挪配上了对的闭合符号前的标点。
+EMPHASIS_PUNCT = "。？！"
+EMPHASIS_MASK_RE = re.compile(r"<!--.*?-->|(`+).+?\1|\\.")
+
+
+def _blank(ch):
+    return ch == "" or ch.isspace()
+
+
+def _punct(ch):
+    return ch != "" and unicodedata.category(ch)[0] in "PS"
+
+
+def fix_emphasis_line(line):
+    """返回 (改后的行, [(改前片段, 改后片段), ...])。"""
+    masked = EMPHASIS_MASK_RE.sub(lambda m: "x" * len(m.group(0)), line)
+    open_runs, moves = [], []
+    for m in re.finditer(r"\*+", masked):
+        s, e, n = m.start(), m.end(), m.end() - m.start()
+        prev, nxt = masked[s - 1] if s else "", masked[e] if e < len(masked) else ""
+        can_open, can_close = not _blank(nxt), not _blank(prev)
+        if not can_open and not can_close:
+            continue  # 两边都是空白：列表符号、分隔线
+        match = next((i for i in range(len(open_runs) - 1, -1, -1) if open_runs[i] == n), None)
+        if can_close and match is not None:
+            del open_runs[match:]
+            if can_open and prev in EMPHASIS_PUNCT and not _punct(nxt):
+                p = s
+                while p and masked[p - 1] in EMPHASIS_PUNCT:
+                    p -= 1
+                moves.append((p, s, e))
+        elif can_open:
+            open_runs.append(n)
+    changes = []
+    for p, s, e in reversed(moves):
+        before = line
+        line = line[:p] + line[s:e] + line[p:s] + line[e:]
+        lo, hi = max(0, p - 12), min(len(line), e + 12)
+        changes.insert(0, (before[lo:hi], line[lo:hi]))
+    return line, changes
+
+
+def fix_emphasis_text(text):
+    lines, changes, fence = text.split("\n"), [], None
+    for i, line in enumerate(lines):
+        mark = re.match(r"\s*(```|~~~)", line)
+        if mark:
+            fence = None if fence == mark.group(1) else fence or mark.group(1)
+            continue
+        if fence or re.match(r"(?: {4}|\t)", line):
+            continue
+        lines[i], found = fix_emphasis_line(line)
+        changes += found
+    return "\n".join(lines), changes
+
+
 def cmd_merge(args):
     root = Path(args.project)
     rendered, chapters = render_merged(root)
@@ -1002,6 +1060,17 @@ def cmd_merge(args):
         backup = path.with_name(f"book_zh.bak-{datetime.now():%Y%m%d-%H%M%S}.md")
         backup.write_text(read_text(path), encoding="utf-8", newline="\n")
         print(f"已备份原合并文件：{backup}")
+    if args.fix_emphasis:
+        total = 0
+        for chapter in chapter_files(root / "zh"):
+            fixed, changes = fix_emphasis_text(read_text(chapter))
+            if changes:
+                chapter.write_text(fixed, encoding="utf-8", newline="\n")
+                total += len(changes)
+                for old, new in changes:
+                    print(f"{chapter.name}：{old} → {new}")
+        print(f"强调符号前的句末标点挪了 {total} 处。" if total else "没有要挪的强调符号前句末标点。")
+        rendered, chapters = render_merged(root)
     save_merged(root, rendered, chapters)
     print(f"已合并 {len(chapters)} 章：{path}")
     return 0
@@ -1197,6 +1266,8 @@ def build_parser():
     p = add("merge", cmd_merge, "把 zh/ 合并成全书中文 MD")
     p.add_argument("project")
     p.add_argument("--force", action="store_true", help="放弃合并文件里的人工修改（会先备份）")
+    p.add_argument("--fix-emphasis", action="store_true",
+                   help="合并前把 zh/ 里强调闭合符号前的。？！挪到符号外（**一、巴贝夫。**最早 → **一、巴贝夫**。最早）")
 
     p = add("unmerge", cmd_unmerge, "把全书中文 MD 的修改写回 zh/")
     p.add_argument("project")
