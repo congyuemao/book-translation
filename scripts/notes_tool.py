@@ -38,14 +38,19 @@ def chapter(root, prefix):
     return found[0]
 
 
-def load(path):
+def load(path, create=False):
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     if HEAD not in text:
-        sys.exit(f"{path.name} 没有“## 注释与引用”，先手工建好注释区")
+        if not create:
+            sys.exit(f"{path.name} 没有“## 注释与引用”")
+        # 这一章原来没有注释（比如给原书无注的章加校注）：在章末建注释区
+        return text.rstrip("\n") + "\n", "\n"
     return text.split(HEAD, 1)
 
 
 def save(path, body, notes):
+    if not notes.startswith("\n"):
+        notes = "\n" + notes          # 标题和第一条注释之间空一行
     path.write_text(body + HEAD + notes, encoding="utf-8", newline="\n")
 
 
@@ -78,7 +83,7 @@ def renumber(notes, fn, insert_at=None, insert_text=None, drop=None):
 
 def cmd_add(a):
     path = chapter(a.project, a.chapter)
-    body, notes = load(path)
+    body, notes = load(path, create=True)
     if body.count(a.anchor) != 1:
         sys.exit(f"锚定文字在正文里出现 {body.count(a.anchor)} 次，必须正好 1 次：{a.anchor[:40]}")
     i = body.index(a.anchor) + len(a.anchor)

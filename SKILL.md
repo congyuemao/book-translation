@@ -60,7 +60,11 @@ python <skill>/scripts/booktool.py inspect 原书.pdf
 - 现成中译文和作者所引的意思有冲突时以谁为准（默认以作者所引为准：在中译文基础上按作者的引文改，注里列出中译原文）；
 - 原书的事实错误（日期、人名、书目）怎么处理（默认照译、加校注；用户也可以选勘误：正文直接改，完整版加注说明原书怎么写的）；
 - 成品（默认两份 PDF：带注释的完整版，以及只留封面、目录、正文和封底的无注释纯阅读版，外加 HTML）；
-- 封面（默认：有清晰的原封面就用生图模型汉化，否则由模型手搓重新设计，不调用生图模型）；
+- 封面（默认：有清晰的原封面就用生图模型汉化；没有生图模型时擦掉原封面上的字、用 HTML 排中文；原封面不清晰就由模型手搓重新设计）；
+- 主要成品是哪一份（无注释阅读版还是带注释完整版）。两份的取舍会冲突（比如长校注挤占版面），先问清以哪份为准；
+- 版式：普通书用默认书籍版式。杂志、小册子这类多栏、带照片和边栏的原书，问要不要复刻原版式（见 `assets/replica/README.md`），页码要不要和原书一一对应；
+- 字体：标题和封面有没有偏好或不想用的字体，能不能用系统自带的商业字体（微软雅黑等）；
+- 原书里的广告页、出版方介绍、订阅页：译不译、进不进书。可以另出一个带附录的版本；
 - 用户的偏好，比如有没有指定的参考译本、角色语气、是否允许重写笑话。
 
 然后初始化项目目录。书名页上的副标题写进 `project.json` 的 `subtitle_source`、`subtitle_zh`：
@@ -126,6 +130,7 @@ python <skill>/scripts/booktool.py status .
 | `audit-scan` / `audit-check` | 生成和校验引文台账 | 4 |
 | `polish-start` / `polish-check` | 润色前备份，润色后校验并生成改动记录 | 5 |
 | `merge` / `unmerge` | 合并全书中文 MD；把合并文件上的修改写回逐章文件 | 6 起 |
+| `apply-edits` | 按 JSON 清单批量改译文（落实核查结果、采纳复核意见），可重复运行，全有或全无 | 4 起 |
 | `status` | 全项目进度 | 随时 |
 
 命令里的 `--chapter 03` 是章节文件名前缀，有序言时它和书里的"第 N 章"不是一回事。`scripts/build_book.mjs` 负责合成 HTML 和 PDF，依赖和用法见 [assembly.md](references/assembly.md)。
@@ -144,6 +149,9 @@ python <skill>/scripts/booktool.py status .
 | `pdf_sheet.py` | 把 PDF 的若干页拼成缩略图目视检查，并查整本是否被缩小 | 6 | [assembly.md](references/assembly.md) |
 | `cover_preview.mjs` | 封面、封底并排预览，不必整本合成 | 6 | [assembly.md](references/assembly.md) |
 | `halftone.py` | 把公有领域照片处理成半色调或多色调，给手搓封面用 | 6 | [assembly.md](references/assembly.md) |
+| `ocr_cover.py` | 扫描件转写查漏：转写稿和 OCR 文字层逐字母对齐，列出 OCR 有、转写没有的片段 | 1 | [source-md.md](references/source-md.md) |
+| `detext.py` | 擦掉扫描图上的文字、补回底色（封面去字重排、地图等图内文字汉化） | 6 | [assembly.md](references/assembly.md) |
+| `assets/replica/` | 复刻原版式的排版器（文字框间流动、按组调行距、章末平衡、页底脚注） | 6 | [assets/replica/README.md](assets/replica/README.md) |
 
 脚本的检查抓不住译错、语气不对这类问题，它只保证不漏、不乱、不矛盾。通过检查不等于译得好，每章仍然要自己通读，分发前还要过三道独立复核（见 [polish.md](references/polish.md)）。
 
@@ -153,6 +161,9 @@ python <skill>/scripts/booktool.py status .
 - 由别的文件生成的文件（比如从种子文件生成的术语表）只改源头，直接改生成物，下次生成就被覆盖。
 - 子代理改文件时，要求保持原有的换行符（LF）和 JSON 格式，改完用 `check`、`audit-check` 验一遍。
 - 合成要是依赖你对本 skill 脚本的修改，及时提交，免得换个分支就出不了正确的成品。
+- Git Bash 的 `sed` 替换里写 `\n` 不一定得到换行；改代码用编辑工具，或者写成脚本文件再运行。
+- 批量改译文（落实核查结果、采纳复核意见）用 `booktool.py apply-edits`，不要手写替换脚本：新文字包含旧文字时，脚本中途停下再跑会重复插入，这种错很难发现。
+- 几个子代理并行时，给每个指定自己的草稿子目录，免得互相覆盖同名脚本。后台子代理还在写文件时，提交用 `git add <路径>`，不要 `git add -A`，否则会把写到一半的文件提交进去。
 
 ## 换对话之前
 

@@ -1,0 +1,132 @@
+/* 复刻原版式排版的起点样式（取自小册子《巴勒斯坦：抵抗、革命与争取自由的斗争》，开本 145.2 × 198.4 mm）。
+   尺寸单位一律 mm / pt。配合 engine.js 和 build_template.py 使用，复制到项目的 layout/ 再改。
+
+   每本书要按原书改的：
+   1. 开本：@page 的 size 和 .page 的 width / height（三处同改），也要和 build_template.py 的 W、H 一致。
+      开本以满版封面的印刷区为准（扫描页四周的白边不算）。
+   2. 颜色：:root 里的 --green、--box-green、--box-head（书眉、边栏底色、边栏标题），对着扫描页取色。
+      其余写死的颜色（图注黑条、卡其色图注框 #c9c39a 等）是这本书的样子，用不上可以删。
+   3. 字体族名：BodySerif（正文宋体）、Round（标题圆体）、Sans / SansBold（黑体，边栏、图注）、Kai（引文楷体）。
+      这些名字由 build_template.py 的 FONTS 生成字体子集和 out/fonts.css；换字体改那边的路径，
+      族名要两边一致。标题加粗用 font-weight:700 + font-synthesis:weight（合成加粗），不要用描边。
+   4. 正文字号：--body-pt（build_template.py 会按 BODY_PT 在页面里覆盖，并传给 engine.js 估算行高）。
+      正文行距不在这里定：engine.js 按组在 lhMin–lhMax 之间试，写进每段的 --lh。
+   5. 书眉、版心（.rh 的位置，.toc、.credits 的边距）照原书量。
+   标了“（本书）”的规则只属于这本书，留着当样子，不用就删。 */
+@page { size: 145.2mm 198.4mm; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #888; }
+body { -webkit-print-color-adjust: exact; print-color-adjust: exact; text-spacing-trim: space-all; }
+@media print { body { background: none; } .page { margin: 0 !important; box-shadow: none !important; } }
+
+:root {
+  --green: #6fae6b;        /* 书眉绿 */
+  --box-green: #cfe3c6;    /* 边栏浅绿底 */
+  --box-head: #1d7a32;     /* 边栏标题深绿 */
+  --ink: #1a1a1a;
+  --body-pt: 9.2pt;        /* 正文字号；build_template.py 按 BODY_PT 覆盖 */
+}
+
+.page {
+  position: relative; width: 145.2mm; height: 198.4mm; overflow: hidden;
+  background: #fff; margin: 6mm auto; box-shadow: 0 0 4mm rgba(0,0,0,.35);
+  page-break-after: always; break-after: page;
+  font-family: "BodySerif", serif; color: var(--ink);
+}
+.page:last-child { page-break-after: auto; break-after: auto; }
+
+/* 书眉：偶数页左“4 书名”，奇数页右“书名 3”（本书书眉是绿色圆体） */
+.rh { position: absolute; top: 6.2mm; font: 9.2pt/1 "Round", sans-serif; color: var(--green);
+      font-weight: 700; font-synthesis: weight; letter-spacing: .02em; }
+.rh.even { left: 9.9mm; } .rh.odd { right: 10mm; text-align: right; }
+.rh .n { margin: 0 1.6mm; }
+
+/* 图片：绝对定位到原书位置。图注样式：strip 左下黑条、stripfull 通栏黑条、panel 右侧色块、below 图下黑字（本书） */
+.fig { position: absolute; overflow: hidden; }
+.fig img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.fig.contain img { object-fit: contain; }
+.cap { position: absolute; left: 0; bottom: 0; background: #000; color: #fff;
+       font: 700 7.2pt/1 "SansBold", sans-serif; padding: .95mm 1.6mm .85mm 1.1mm; white-space: nowrap; max-width: 100%; }
+.cap .credit { color: #d8ccb0; font-weight: 400; font-family: "Sans", sans-serif; margin-left: 2.2mm; }
+.cap.full { right: 0; }
+.cap-panel { position: absolute; background: #c9c39a; color: #222; font: 7.6pt/1.55 "Sans", sans-serif; padding: 2.4mm 2.2mm; }
+.cap-panel p { margin: 0 0 1.6mm; }
+.cap-below { position: absolute; font: 700 7.4pt/1.3 "SansBold", sans-serif; color: #111; }
+
+/* 栏线 */
+.rule-v { position: absolute; width: 0; border-left: .25mm solid #555; }
+
+/* 文字框 */
+.frame { position: absolute; overflow: hidden; }
+.frame .flow { position: absolute; left: 0; top: 0; right: 0; }
+
+/* 正文 */
+.flow p { margin: 0; font: var(--body-pt)/var(--lh, 1.66) "BodySerif", serif; text-align: justify; text-indent: 2em; }
+.flow p.noindent, .flow p.cont, .flow blockquote + p, .flow ul + p { text-indent: 0; }
+.flow h1 { font: 22pt/1.16 "Round", sans-serif; font-weight: 700; font-synthesis: weight;
+           color: #111; margin: 0 0 2.6mm; letter-spacing: .01em; }
+.flow h1.after { margin-top: 5mm; }
+.flow p.dropcap::first-letter { float: left; font: 26pt/1 "BodySerif", serif; margin: .6mm 1.4mm 0 0; }
+.flow p.dropcap { text-indent: 0; }
+.flow blockquote { margin: 2.2mm 0 2.4mm 4.2mm; }
+.flow blockquote p { font: 9.7pt/1.56 "Kai", serif; letter-spacing: -.045em; text-indent: 0; }
+.flow blockquote p + p { text-indent: 2em; }
+.flow ul { margin: 1.5mm 0 1.5mm 0; padding: 0 0 0 4.2mm; }
+.flow li { font: var(--body-pt)/var(--lh, 1.66) "BodySerif", serif; text-align: justify; margin: 0 0 1.4mm; list-style: none; position: relative; }
+.flow li::before { content: "●"; position: absolute; left: -4mm; font-size: 5pt; top: .9mm; }
+.flow sup.fn { font: 6pt/1 "BodySerif", serif; vertical-align: super; margin: 0 .2mm; }
+.pending { font-family: "Sans", sans-serif; font-size: 7.6pt; color: #9a1b1b; }
+.flow .spacer { height: 2.2mm; }
+.flow p.au { font-family: "BodySerif", serif; }  /* （本书）澳大利亚版增补段：原书换了字体，这里不区分 */
+
+/* 边栏（本书：第 4 页右栏浅绿底、第 14–15 页整版三栏 .big） */
+.boxbg { position: absolute; background: var(--box-green); }
+.box .flow p { font: 8.1pt/1.58 "Sans", sans-serif; text-align: justify; text-indent: 2em; }
+.box .flow p.noindent, .box .flow p.cont, .box .flow h4 + p, .box .flow .byline + p { text-indent: 0; }
+.box .flow h3 { font: 15pt/1.2 "Round", sans-serif; color: var(--box-head); font-weight: 700; font-synthesis: weight; margin: 0 0 2.4mm; }
+.box.big .flow h3 { color: #111; font-weight: 700; font-synthesis: weight; font-size: 17pt; }
+.box .flow .byline { font: 700 8.6pt/1.45 "SansBold", sans-serif; color: var(--box-head); margin: 0 0 2mm;
+                     padding-bottom: 2mm; border-bottom: .25mm solid #555; text-indent: 0; }
+.box .flow h4 { font: 700 9pt/1.4 "SansBold", sans-serif; margin: 3mm 0 .6mm; color: #111; }
+.box .flow p.endnote { color: var(--box-head); border-top: .25mm solid #555; padding-top: 1.6mm; margin-top: 2.4mm;
+                       text-indent: 0; font-family: "Sans", sans-serif; }
+
+/* 页底脚注（阅读版的读者注；engine.js 排进 .notes#N-<页码>） */
+.notes { position: absolute; font: 6.6pt/1.5 "BodySerif", serif; color: #222; }
+.notes::before { content: ""; display: block; width: 28mm; border-top: .2mm solid #444; margin-bottom: 1.1mm; }
+.notes p { margin: 0 0 .5mm; text-align: justify; padding-left: 3.2mm; text-indent: -3.2mm; word-break: break-all; }
+.notes p .num { font-family: "BodySerif", serif; }
+
+/* 目录页 */
+.toc-title { position: absolute; left: 9.9mm; top: 17mm; font: 24pt/1 "Round", sans-serif; font-weight: 700; font-synthesis: weight; }
+.toc { position: absolute; left: 9.9mm; right: 10mm; top: 33mm; font: 10.2pt/1 "BodySerif", serif; }
+.toc .row { display: flex; align-items: baseline; margin: 0 0 4.3mm; }
+.toc .t { white-space: nowrap; }
+.toc .dots { flex: 1; border-bottom: .35mm dotted #333; margin: 0 1.6mm; transform: translateY(-.8mm); }
+.toc .pg { min-width: 6mm; text-align: right; }
+.credits { position: absolute; left: 9.9mm; right: 10mm; bottom: 8mm; font: 8.2pt/1.75 "Sans", sans-serif; color: #222; }
+.credits .bt { font-family: "SansBold", sans-serif; font-weight: 700; }
+
+/* 封面、封底、说明页 */
+.cover-img { position: absolute; inset: 0; }
+.cover-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.note-page { position: absolute; left: 9.9mm; right: 10mm; top: 17mm; font: 8.6pt/1.8 "Sans", sans-serif; }
+.note-page h2 { font: 16pt/1.2 "Round", sans-serif; font-weight: 700; font-synthesis: weight; margin: 0 0 4mm; }
+.note-page p { margin: 0 0 2.2mm; text-align: justify; }
+
+/* 完整版书后注释 */
+.flow h2.en-title { font: 18pt/1.2 "Round", sans-serif; font-weight: 700; font-synthesis: weight; margin: 0 0 3mm; }
+.flow p.en-ch { font: 700 8.2pt/1.4 "SansBold", sans-serif; margin: 2.6mm 0 1mm; text-indent: 0; }
+.flow p.en { font: 7.3pt/1.55 "BodySerif", serif; text-indent: -3.6mm; padding-left: 3.6mm; margin: 0 0 1mm;
+             text-align: justify; word-break: break-all; }
+.flow h1:not(:first-child) { margin-top: 5mm; }
+
+/* 列表项：悬挂缩进，小圆点（本书 BDS 三项原则） */
+.flow p.li { padding-left: 1.3em; text-indent: -1.3em; margin: .4mm 0 1.2mm; }
+.flow p.li .bullet { display: inline-block; width: 2.36em; text-indent: 0; font-size: .55em; vertical-align: .25em; }
+.flow p.li .bullet + * { }
+
+/* 目录页署名里的英文书名、英文人名（本书） */
+.credits .en { font-family: "Sans", sans-serif; margin-bottom: 1.2mm; }
+.credits .en i { font-style: italic; }
+.credits .nw { white-space: nowrap; }

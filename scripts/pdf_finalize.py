@@ -17,9 +17,14 @@ def normalize(value):
 
 
 def present(sample, haystack):
-    """Chrome 可能把常用字写成部首码位，比对时让部首码位匹配任何字，这个问题单独报告。"""
-    pattern = "".join(f"(?:{re.escape(ch)}|[\u2e80-\u2fdf])" for ch in normalize(sample))
-    return re.search(pattern, haystack) is not None
+    """Chrome 可能把常用字写成部首码位，比对时让部首码位匹配任何字，这个问题单独报告。
+    抽样段落跨页时，提取出的文字中间会夹着下一页的书眉和页码（“以色巴勒斯坦4列仍在”），
+    所以精确比对不上时，再允许段落中间夹一段不超过 20 个字符的插入，其余文字仍须逐字对上。"""
+    chars = [f"(?:{re.escape(ch)}|[\u2e80-\u2fdf])" for ch in normalize(sample)]
+    if re.search("".join(chars), haystack):
+        return True
+    return any(re.search("".join(chars[:k]) + ".{1,20}?" + "".join(chars[k:]), haystack)
+               for k in range(2, len(chars) - 1))
 
 
 def page_map(pdf_path, sections_path):

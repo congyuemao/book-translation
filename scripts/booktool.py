@@ -78,7 +78,7 @@ class Report:
         print(f"\n结果：{len(self.errors)} 个错误，{len(self.warnings)} 个警告")
         if json_path:
             Path(json_path).write_text(json.dumps({"errors": self.errors, "warnings": self.warnings},
-                                                  ensure_ascii=False, indent=2), encoding="utf-8")
+                                                  ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
         return 1 if self.errors else 0
 
 
@@ -87,7 +87,7 @@ def read_text(path):
 
 
 def write_json(path, data):
-    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def load_project(root):
@@ -151,10 +151,51 @@ def strip_refs(text):
     return NOTE_REF_RE.sub("", text)
 
 
-def numbers(text):
-    tokens = re.findall(r"\d[\d,.]*\d|\d", strip_refs(text))
+SCALE_RE = re.compile(r"(\d[\d,.]*\d|\d)\s*(billion|million|thousand|亿|万)", re.I)
+SCALE = {"billion": 10 ** 9, "million": 10 ** 6, "thousand": 10 ** 3, "亿": 10 ** 8, "万": 10 ** 4}
+CENTURY_RE = re.compile(r"(\d{1,2})世纪(\d)0年代|(?<![\d世纪])(\d)0年代")
+YEAR_RANGE_RE = re.compile(r"\b(\d{4})[-–](\d{1,2})(?!\d)")
+
+
+def _plain_number(token):
     # 1,000、1.000 都按千分位处理，这样 20.000 和 20,000 视为同一个数。
-    return Counter(re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", t).replace(",", "").rstrip(".") for t in tokens)
+    return re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", token).replace(",", "").rstrip(".")
+
+
+def normalize_numbers(text):
+    """把常见的换算写法统一成同一个数，免得每次都报“数字未原样出现”：
+    130 billion 与 1300亿、750,000 与 75万 都化成整数；20世纪50年代 化成 1950（后面省掉“世纪”的“80年代”沿用前一个世纪）；
+    2008-9 化成 2008 2009。"""
+    from decimal import Decimal, InvalidOperation
+
+    def scaled(m):
+        try:
+            value = Decimal(_plain_number(m.group(1))) * SCALE[m.group(2).lower()]
+        except InvalidOperation:
+            return m.group(0)
+        return f" {int(value)} " if value == value.to_integral_value() else m.group(0)
+    text = SCALE_RE.sub(scaled, text)
+    century = [None]
+
+    def decade(m):
+        if m.group(1):
+            century[0] = int(m.group(1))
+            return f" {(century[0] - 1) * 100 + int(m.group(2)) * 10} "
+        if century[0]:
+            return f" {(century[0] - 1) * 100 + int(m.group(3)) * 10} "
+        return m.group(0)
+    text = CENTURY_RE.sub(decade, text)
+
+    def year_range(m):
+        a, b = m.group(1), m.group(2)
+        return f"{a} {a[:4 - len(b)] + b}"
+    return YEAR_RANGE_RE.sub(year_range, text)
+
+
+def numbers(text):
+    text = normalize_numbers(strip_refs(re.sub(r"<!--.*?-->", "", text, flags=re.S)))
+    tokens = re.findall(r"\d[\d,.]*\d|\d", text)
+    return Counter(_plain_number(t) for t in tokens)
 
 
 def units(text):
@@ -175,12 +216,23 @@ def load_glossary(path):
         return list(csv.DictReader(handle))
 
 
-def term_pattern(terms):
+PROPER_TYPES = {"person", "place", "org", "work", "event"}
+
+
+def term_pattern(terms, ignore_case=True):
+    """ignore_case=False 用于专名：大写开头的人名、机构名按大小写匹配，
+    免得 Said 撞上 said、Solidarity（组织）撞上 solidarity（声援）。"""
     parts = []
     for term in terms:
         escaped = re.escape(term)
         parts.append(rf"(?<!\w){escaped}(?!\w)" if re.match(r"^\w", term, re.A) else escaped)
-    return re.compile("|".join(parts), re.I) if parts else None
+    return re.compile("|".join(parts), re.I if ignore_case else 0) if parts else None
+
+
+def row_pattern(row):
+    names = [n for n in [row.get("source", "")] + split_alt(row.get("aliases_source")) if n.strip()]
+    proper = row.get("type") in PROPER_TYPES and all(n[:1].isupper() for n in names)
+    return names, term_pattern(names, ignore_case=not proper)
 
 
 # ---------- 0 准备 ----------
@@ -207,13 +259,20 @@ def cmd_init(args):
     write_json(root / "audit" / "citations.json", {
         "round": 0, "date": "", "access_limits": [], "acceptances": [], "requests": [], "records": []})
     (root / "logs" / "decisions.md").write_text(
-        "# 翻译决定记录\n\n记录用户的决定和非显而易见的处理，以便跨会话接力。\n", encoding="utf-8")
+        "# 翻译决定记录\n\n记录用户的决定和非显而易见的处理，以便跨会话接力。\n", encoding="utf-8", newline="\n")
     (root / "source" / "collation.md").write_text(
-        "# 原文核对记录\n\n底本：\n\n", encoding="utf-8")
-    (root / ".gitignore").write_text("build/\nnode_modules/\n__pycache__/\n", encoding="utf-8")
+        "# 原文核对记录\n\n底本：\n\n", encoding="utf-8", newline="\n")
+    (root / "audit" / "facts.md").write_text(
+        "# 事实核查清单\n\n"
+        "翻译和核查时发现的日期、数字、人名、书目疑点都记在这里。处理按阶段 0 定下的规则"
+        "（默认照译加校注；用户选勘误时正文改对，完整版注“原书作……，据改”）。\n"
+        "核实要有至少两个独立可靠来源，写明 URL；查不到的标“待用户定”，不要自行删改。\n\n"
+        "| 编号 | 位置（章 段） | 原书说法 | 疑点 | 状态 | 依据 |\n"
+        "| --- | --- | --- | --- | --- | --- |\n", encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text("build/\nnode_modules/\n__pycache__/\n", encoding="utf-8", newline="\n")
     (root / ".gitattributes").write_text(
         "*.md text eol=lf\n*.csv text eol=lf\n*.json text eol=lf\n*.pdf binary\n"
-        "source/original/** -text\naudit/sources/** -text\n", encoding="utf-8")
+        "source/original/** -text\naudit/sources/** -text\n", encoding="utf-8", newline="\n")
     print(f"已建立项目：{root}")
     return 0
 
@@ -327,7 +386,7 @@ def cmd_split(args):
             content += f"\n{match.group(0)}\n{clean.rstrip()}\n"
         title = lines[start].lstrip("#").strip()
         name = f"{number:02d}_{slugify(title)}.md"
-        (out / name).write_text(content, encoding="utf-8")
+        (out / name).write_text(content, encoding="utf-8", newline="\n")
         written.append((name, len(blocks)))
     for name, count in written:
         print(f"  {name}：{count} 段")
@@ -420,7 +479,7 @@ def cmd_terms(args):
             if c >= args.min_count and (mid[t] > 0 or " " in t) and t.casefold() not in known]
     lines = ["term\tcount\tmid_sentence\tfirst_chapter"] + ["\t".join(map(str, r)) for r in rows]
     if args.out:
-        Path(args.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        Path(args.out).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         print(f"写入 {args.out}：{len(rows)} 个候选")
     else:
         print("\n".join(lines[:args.limit + 1]))
@@ -528,10 +587,10 @@ def check_chapter(path, zh_path, glossary, source_lang, report):
             report.error(where, f"用了禁用译法“{term}”，应为“{preferred}”")
 
     terms = []
-    joined_source = "\n".join(source["blocks"].values())
+    nocomment = lambda s: re.sub(r"<!--.*?-->", "", s, flags=re.S)   # 图片描述等注释不参与比对
+    joined_source = nocomment("\n".join(source["blocks"].values()))
     for row in glossary:
-        names = [row.get("source", "")] + split_alt(row.get("aliases_source"))
-        pattern = term_pattern([n for n in names if n.strip()])
+        names, pattern = row_pattern(row)
         if pattern and row.get("status") != "conflict" and pattern.search(joined_source):
             wanted = [row.get("zh", "")] + split_alt(row.get("aliases_zh"))
             if row.get("status") == "keep_original":
@@ -554,11 +613,12 @@ def check_chapter(path, zh_path, glossary, source_lang, report):
             if block.count(left) != block.count(right):
                 report.warn(at, f"{left}{right} 数量不配对：{block[:40]}")
         if source_lang != "zh":
-            for m in re.finditer(r"(?:[A-Za-z][A-Za-z'’\-]*[\s,;:]+){6,}[A-Za-z]+", strip_refs(block)):
+            for m in re.finditer(r"(?:[A-Za-z][A-Za-z'’\-]*[\s,;:]+){6,}[A-Za-z]+", strip_refs(nocomment(block))):
                 report.warn(at, f"残留长串外文：{m.group(0)[:60]}")
         source_block = source["blocks"].get(key)
         if source_block is None:
             continue
+        source_block, block = nocomment(source_block), nocomment(block)
         if median and key in ratios:
             floor = 0.35 if re.search(r"[぀-ヿ㐀-鿿]", source_block) else 0.7
             if ratios[key] < max(0.45 * median, floor):
@@ -819,7 +879,7 @@ def cmd_polish_start(args):
         files = chapter_files(root / "zh")
         for path in files:
             archive.write(path, path.name)
-    pointer.write_text(name + "\n", encoding="utf-8")
+    pointer.write_text(name + "\n", encoding="utf-8", newline="\n")
     print(f"已备份 {len(files)} 章到 polish/{name}")
     return 0
 
@@ -1142,8 +1202,80 @@ def build_parser():
     p.add_argument("project")
     p.add_argument("--force", action="store_true", help="两边都改过时以合并文件为准")
 
+    p = add("apply-edits", cmd_apply_edits, "按 JSON 清单批量改译文（可重复运行）")
+    p.add_argument("project")
+    p.add_argument("edits", help="JSON：[{file, anchor?, old, new, why?}, ...]")
+    p.add_argument("--dry-run", action="store_true", help="只报告，不写入")
+
     add("status", cmd_status, "项目进度").add_argument("project")
     return parser
+
+
+def _edit_target(root, name):
+    if "/" in name or "\\" in name or name.endswith(".md"):
+        return root / name
+    found = sorted((root / "zh").glob(name + "_*.md"))
+    if len(found) != 1:
+        raise ValueError(f"zh 里找不到唯一的 {name}_*.md")
+    return found[0]
+
+
+def _edit_scope(text, anchor):
+    """anchor 为 b026 之类：只在这一段里找；省略则整个文件。返回 (起, 止)。"""
+    if not anchor:
+        return 0, len(text)
+    m = re.search(rf"^<!--{re.escape(anchor)}(?:\s+p\.[^>]*)?-->[ \t]*$", text, re.M)
+    if not m:
+        raise ValueError(f"找不到锚点 {anchor}")
+    nxt = re.compile(r"^(?:<!--b\d+(?:\s+p\.[^>]*)?-->|##\s)", re.M).search(text, m.end())
+    return m.end(), nxt.start() if nxt else len(text)
+
+
+def cmd_apply_edits(args):
+    """批量改稿：每条 {file, anchor?, old, new, why?}。可以重复运行：已经改过的自动跳过。
+    专门防这次踩过的坑：手写替换脚本在 new 包含 old 时，中途停下再跑会重复插入。
+    规则：old 在作用范围里（不算落在 new 里面的那些）必须正好出现 1 次；为 0 且 new 已在，算已改过。
+    任何一条出错就一条都不写（全有或全无）。"""
+    root = Path(args.project)
+    edits = json.loads(Path(args.edits).read_text(encoding="utf-8"))
+    texts, errors, done, skipped = {}, [], 0, 0
+    for i, e in enumerate(edits, 1):
+        label = f"#{i} {e.get('file')} {e.get('anchor', '')}".rstrip()
+        try:
+            path = _edit_target(root, e["file"])
+            text = texts.get(path) or read_text(path)
+            a, b = _edit_scope(text, e.get("anchor"))
+        except (ValueError, KeyError, OSError) as err:
+            errors.append(f"{label}：{err}")
+            continue
+        old, new = e["old"], e.get("new", "")
+        scope = text[a:b]
+        covered = set()
+        if new and old in new:
+            for m in re.finditer(re.escape(new), scope):
+                start = m.start() + new.index(old)
+                covered.add(start)
+        positions = [m.start() for m in re.finditer(re.escape(old), scope) if m.start() not in covered]
+        if not positions and new and new in scope:
+            skipped += 1
+            continue
+        if len(positions) != 1:
+            errors.append(f"{label}：旧文字出现 {len(positions)} 次（应为 1 次）：{old[:30]}")
+            continue
+        p0 = a + positions[0]
+        texts[path] = text[:p0] + new + text[p0 + len(old):]
+        done += 1
+    for err in errors:
+        print("错误 " + err, file=sys.stderr)
+    if errors:
+        print(f"{len(errors)} 条出错，没有写入任何文件。", file=sys.stderr)
+        return 1
+    if not args.dry_run:
+        for path, text in texts.items():
+            path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"改了 {done} 处，跳过已改过的 {skipped} 处" + ("（试运行，未写入）" if args.dry_run else "") +
+          "。改完跑 check、polish-check，用 diff_review.py 出对照页。")
+    return 0
 
 
 def main():

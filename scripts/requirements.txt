@@ -1,4 +1,6 @@
 pypdf>=6.10
 fonttools>=4.55
 brotli>=1.1
-pypdfium2>=4.30  # ��ѡ���� PDF ҳת��ͼƬ��Ŀ�Ӽ��
+pypdfium2>=4.30  # 可选：把 PDF 页转成图片做目视检查
+numpy>=1.24  # 可选：detext.py 擦字补底色、halftone.py 网点图
+pillow>=10.0  # 可选：detext.py、halftone.py、pdf_sheet.py，复刻版式排版器转图片

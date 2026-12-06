@@ -202,6 +202,8 @@ function renderChapter(c) {
     }
   }
   let body = marked.parse(prose);
+  // 人名间隔号“·”两边不许断行（否则“·亚辛”会跑到行首）
+  body = body.replace(/(?<=[㐀-鿿])·(?=[㐀-鿿])/g, '⁠·⁠');
   // 正文插图：相对路径依次在 zh/、source/、项目根目录下找，转成内嵌数据，PDF 和单文件 HTML 都带图
   body = body.replace(/<img src="([^"]+)"/g, (m, src) => {
     if (/^(data:|https?:)/.test(src)) return m;
