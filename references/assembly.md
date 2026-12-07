@@ -9,7 +9,7 @@ python <skill>/scripts/booktool.py audit-check . --final
 
 `build_book.mjs` 还会自己卡几项：每章必须有且只有一个一级标题；注释号要能对上；正文不能残留"校注：""译者注："；`【原文待核】` 的数量要和台账一致；渲染后的正文和注释里不能残留星号。
 
-**星号残留**多半是强调的闭合符号前有中文标点、后面又紧跟文字：`**一、巴贝夫。**最早` 要写成 `**一、巴贝夫**。最早`（写法约定见 [translation.md](translation.md)）。`validation.json` 的 `problems` 会逐条列出文件名和前后文字，完整清单在 `markdownResidue`。闭合符号前的。？！可以让脚本挪，会逐条打印改了什么，改完再合成：
+**星号残留**多半是强调的闭合符号前有中文标点、后面又紧跟文字：`**一、巴贝夫。**最早` 要写成 `**一、巴贝夫**。最早`（写法约定见 [translation.md](translation.md)）。`check` 按 marked 的规则逐段预查，报出段落位置和改法；合成时 `validation.json` 的 `problems` 再按真实渲染结果逐条列出文件名和前后文字，完整清单在 `markdownResidue`。闭合符号前的。？！可以让脚本挪，会逐条打印改了什么，改完再合成：
 
 ```bash
 python <skill>/scripts/booktool.py merge . --fix-emphasis

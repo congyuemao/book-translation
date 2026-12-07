@@ -609,6 +609,8 @@ def check_chapter(path, zh_path, glossary, source_lang, report):
             report.error(at, f"疑似占位或省略：{m.group(0)}")
         if re.search(r"(?:校注|译者注)[：:]", block):
             report.error(at, "校注和译者注应放进章末注释，不要留在正文")
+        for context, suggestion in emphasis_problems(block):
+            report.warn(at, emphasis_message(context, suggestion))
         for left, right in (("“", "”"), ("《", "》"), ("（", "）")):
             if block.count(left) != block.count(right):
                 report.warn(at, f"{left}{right} 数量不配对：{block[:40]}")
@@ -634,6 +636,9 @@ def check_chapter(path, zh_path, glossary, source_lang, report):
 
     refs = note_refs(zh["body"])
     notes = zh["notes"]
+    for n, note in notes.items():
+        for context, suggestion in emphasis_problems(note):
+            report.warn(f"{where} 注{n}", emphasis_message(context, suggestion))
     source_refs_total = len(source["notes"])
     if source_refs_total and len(notes) < source_refs_total:
         report.error(where, f"注释变少：原文 {source_refs_total} 条，译文 {len(notes)} 条")
@@ -1044,6 +1049,221 @@ def fix_emphasis_text(text):
         lines[i], found = fix_emphasis_line(line)
         changes += found
     return "\n".join(lines), changes
+
+
+# check 用：照合成脚本用的 marked 17 的切分办法给 * 配对，找出会原样印出来的星号。
+# 和 fix_emphasis_line 不同，这里任何标点都算（《》“”（）挨着符号也会让它失效），只报告，不改。
+# 没管下划线强调、删除线和裸网址，译稿里很少见；合成时还会按真实渲染结果再查一遍。
+BLOCK_MARK_RE = re.compile(r" {0,3}(?:#{1,6}(?=\s|$)|>|[*+-](?=\s|$)|\d{1,9}[.)](?=\s|$))")
+THEMATIC_BREAK_RE = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
+MD_ASCII_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+MD_ESCAPE_MASK_RE = re.compile(r"\\([\s\S])")
+MD_SKIP_RE = re.compile(r"\[(?:[^\[\]`]|(`+)[^`]+\1(?!`))*?\]\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)"
+                        r"|(?<!`)(`+)[^`]+\2(?!`)|<(?! )[^<>]*?>")
+MD_TAG_RE = re.compile(r"<!--(?:-?>|[\s\S]*?(?:-->|$))|</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>|<[A-Za-z][\w+.-]*:[^\s<>]*>")
+MD_LINK_RE = re.compile(r"!?\[((?:\\[\s\S]|[^\[\]\\])*)\]\((?:\\[\s\S]|[^\\()\s]|\([^()\s]*\))*(?:\s+\"[^\"]*\")?\s*\)")
+MD_CODE_RE = re.compile(r"(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)")
+MD_TEXT_STOP = set("\\<![`*~_")
+
+
+def inline_paragraphs(text):
+    """粗略照 marked 切段，返回 [(文字, 是否原样输出的 HTML 块), ...]。
+    去掉标题、列表、引用等行首标记，跳过代码块和分隔线。"""
+    blocks, current, fence, html, depth, in_list = [], [], None, False, 0, False
+
+    def flush(raw=False):
+        if current:
+            blocks.append(("\n".join(current), raw))
+            current.clear()
+
+    for line in text.split("\n"):
+        if html:                            # 注释开头的 HTML 块到含 --> 的那一行为止
+            current.append(line)
+            if "-->" in line:
+                html = False
+                flush(raw=True)
+            continue
+        mark = re.match(r" {0,3}(`{3,}|~{3,})", line)
+        if mark or fence:
+            if mark:
+                fence = None if fence and mark.group(1).startswith(fence) else fence or mark.group(1)
+            flush()
+            continue
+        if not line.strip() or THEMATIC_BREAK_RE.match(line):
+            flush()
+            continue
+        if not current and re.match(r" {4}|\t", line) and not in_list:
+            continue                        # 缩进代码块
+        rest, quotes, new_block, heading = line, 0, False, False
+        while not heading and (m := BLOCK_MARK_RE.match(rest)):
+            token = m.group(0).strip()
+            if token == ">":
+                quotes += 1
+            elif token.startswith("#"):
+                new_block = heading = True
+            elif not rest[m.end():].strip():  # 只有列表符号的行：后面带空格、或紧接在普通段落后面，marked 当正文印出来
+                if not rest[m.end():] and (not current or new_block or quotes > depth or in_list):
+                    rest = ""               # 否则是空列表项
+                break
+            else:
+                new_block = in_list = True
+            rest = rest[m.end():]
+        if not new_block and not quotes and not current and not line.startswith(" "):
+            in_list = False
+        divider = not heading and THEMATIC_BREAK_RE.match(rest)
+        if quotes > depth or new_block or not rest.strip() or divider:
+            flush()
+        if not rest.strip() or divider:
+            continue
+        if not heading and rest.lstrip().startswith("<!--"):
+            flush()                         # 以注释开头：marked 整块原样输出，不解析强调
+            current.append(rest)
+            html = "-->" not in rest
+            if not html:
+                flush(raw=True)
+            continue
+        if not current:
+            depth = quotes
+        current.append(rest.strip())
+        if heading:
+            flush()
+    flush(raw=html)
+    return blocks
+
+
+def raw_stars(text):
+    """原样输出的 HTML 块里，注释和标签以外的星号都会印出来（照合成脚本去注释、去标签的办法算）。"""
+    blank = lambda m: " " * len(m.group(0))
+    masked = re.sub(r"<[^>]*>", blank, re.sub(r"<!--[\s\S]*?-->", blank, text))
+    return [(m.start(), m.end(), m.end() - m.start()) for m in re.finditer(r"\*+", masked)]
+
+
+def _md_punct(ch):
+    return ch != "~" and _punct(ch)
+
+
+def _md_mask(src):
+    """marked 找闭合符号前先把转义、链接、行内代码、标签遮掉，长度不变。"""
+    masked = MD_ESCAPE_MASK_RE.sub(lambda m: "++" if _punct(m.group(1)) else m.group(0), src)
+    return MD_SKIP_RE.sub(lambda m: "[" + "a" * (len(m.group(0)) - 2) + "]", masked)
+
+
+def _md_em_strong(src, masked, pos, prev):
+    """pos 处的星号能开始强调时，返回 (强调结束位置, 每边符号数)；否则 None。照 marked 的 emStrong 写。"""
+    end = pos
+    while end < len(src) and src[end] == "*":
+        end += 1
+    size = end - pos
+    follow = src[end] if end < len(src) else ""
+    if not follow or follow.isspace():
+        return None
+    if _md_punct(follow) and prev and not (prev.isspace() or (_punct(prev) and prev not in "*_")):
+        return None
+    need, skipped = size, 0
+    for m in re.finditer(r"\*+", masked[end:]):
+        start, stop = end + m.start(), end + m.end()
+        b, a = masked[start - 1], masked[stop] if stop < len(masked) else ""
+        b_space, b_punct = b.isspace(), _md_punct(b)
+        a_space, a_punct = a.isspace(), _md_punct(a)
+        b_word, a_word = not (b_space or b_punct), bool(a) and not (a_space or a_punct)
+        run = stop - start
+        if (b_space or b_punct) and a_word or b_space and a_punct:
+            need += run                     # 只能作开头
+            continue
+        both = b_punct and a_punct or b_word and a_word
+        if not both and not (b_punct and (a_space or not a) or b_word and (a_space or a_punct or not a)):
+            continue                        # 两边都是空白
+        if both and size % 3 and (size + run) % 3 == 0:
+            skipped += run
+            continue
+        need -= run
+        if need > 0:
+            continue
+        run = min(run, run + need + skipped)
+        return start + run, 1 if min(size, run) % 2 else 2
+    return None
+
+
+def _md_inline_stars(src, base, out):
+    """照 marked 的行内切分走一遍，把原样印出来的星号位置（加上 base）记进 out。"""
+    masked, pos, prev = _md_mask(src), 0, ""
+    while pos < len(src):
+        ch = src[pos]
+        if ch == "\\" and pos + 1 < len(src) and src[pos + 1] in MD_ASCII_PUNCT:
+            pos, prev = pos + 2, ""
+            continue
+        m = (ch == "<" and MD_TAG_RE.match(src, pos)) or (ch in "![" and MD_LINK_RE.match(src, pos))
+        if m:
+            if ch == "[":
+                _md_inline_stars(m.group(1), base + pos + 1, out)
+            pos, prev = m.end(), ""
+            continue
+        hit = ch == "*" and _md_em_strong(src, masked, pos, prev)
+        if hit:
+            end, size = hit
+            _md_inline_stars(src[pos + size:end - size], base + pos + size, out)
+            pos, prev = end, ""
+            continue
+        m = ch == "`" and MD_CODE_RE.match(src, pos)
+        if m:
+            pos, prev = m.end(), ""
+            continue
+        end = pos + 1
+        while ch in "`~" and end < len(src) and src[end] in "`~":
+            end += 1
+        while end < len(src) and src[end] not in MD_TEXT_STOP:
+            end += 1
+        if ch == "*":
+            out.append(base + pos)
+        if src[end - 1] != "_":
+            prev = src[end - 1]
+        pos = end
+
+
+def emphasis_leftovers(text):
+    """返回一段行内文字里原样印出来的星号：[(起, 止, 个数), ...]，相邻的并成一段。"""
+    stars, runs = [], []
+    _md_inline_stars(text, 0, stars)
+    for at in sorted(stars):
+        if runs and runs[-1][1] == at:
+            runs[-1] = (runs[-1][0], at + 1, runs[-1][2] + 1)
+        else:
+            runs.append((at, at + 1, 1))
+    return runs
+
+
+def printed_stars(text):
+    """一段 Markdown 里原样印出来的星号：[(段落文字, [(起, 止, 个数), ...], 是否 HTML 块), ...]。"""
+    found = []
+    for paragraph, raw in inline_paragraphs(text):
+        spans = raw_stars(paragraph) if raw else emphasis_leftovers(paragraph)
+        if spans:
+            found.append((paragraph, spans, raw))
+    return found
+
+
+def emphasis_problems(text):
+    """返回 [(上下文, 改后的同一段或空串), ...]，每个有星号印出来的段落一条。"""
+    count = lambda spans: sum(c for _, _, c in spans)
+    found = []
+    for paragraph, spans, raw in printed_stars(text):
+        s, e, _ = spans[0]
+        if len(spans) > 1 and spans[1][1] - s <= 40:
+            e = spans[1][1]                 # 开头和闭合符号都印出来时，两个都框进去
+        line_start = paragraph.rfind("\n", 0, s) + 1
+        line_end = paragraph.find("\n", e)
+        line_end = len(paragraph) if line_end < 0 else line_end
+        lo, hi = max(line_start, s - 8), min(line_end, e + 8)
+        fixed, changes = ("", []) if raw else fix_emphasis_text(paragraph)
+        better = changes and count(emphasis_leftovers(fixed)) < count(spans) and fixed[lo:hi] != paragraph[lo:hi]
+        found.append((paragraph[lo:hi], fixed[lo:hi] if better else ""))   # 挪标点不改变长度，同一位置可以对照
+    return found
+
+
+def emphasis_message(context, suggestion):
+    if suggestion:
+        return f"星号会原样印出来，合成时会报错：「{context}」→「{suggestion}」（merge --fix-emphasis 能自动挪）"
+    return f"星号会原样印出来，合成时会报错：「{context}」。加粗、斜体符号要紧挨文字，标点放到符号外面；确实要印星号写 \\*"
 
 
 def cmd_merge(args):

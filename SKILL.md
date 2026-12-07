@@ -125,7 +125,7 @@ python <skill>/scripts/booktool.py status .
 | `source-check` | 查原文常见的 OCR 和提取问题 | 1 |
 | `terms` | 提取高频专名候选，并列出表里没有的 | 2 |
 | `glossary-check` | 检查术语表结构和冲突 | 2 |
-| `check` | 译文对原文：段落、注释、数字、术语、漏译 | 3 起反复用 |
+| `check` | 译文对原文：段落、注释、数字、术语、漏译；会原样印出的星号 | 3 起反复用 |
 | `style` | 翻译腔和 AI 腔信号统计 | 3、5 |
 | `audit-scan` / `audit-check` | 生成和校验引文台账 | 4 |
 | `polish-start` / `polish-check` | 润色前备份，润色后校验并生成改动记录 | 5 |
