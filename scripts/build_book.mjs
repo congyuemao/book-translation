@@ -221,6 +221,10 @@ function renderChapter(c) {
     if (!file) fail(`${c.file ?? c.id}：找不到正文插图 ${src}（在 zh/、source/、项目根目录下都没有）`);
     return `<img src="${imageData(file)}"`;
   });
+  // 译稿按段编号，一段引文连排几段时每段各成一个引用块，左边的竖线会在段间断开；相邻的引用块合成一块，段间用 .quote-gap 把线接上
+  body = body.replace(/<\/blockquote>\s*<blockquote>/g, '');
+  body = body.replace(/<blockquote>([\s\S]*?)<\/blockquote>/g, (m, inner) => /<(?!\/?(?:p|a|em|strong|br|span|del|code|sup|sub)\b)/.test(inner) ? m
+    : `<blockquote class="quote-lines">${inner.replace(/<\/p>\s*<p>/g, '</p>\n<div class="quote-gap"></div>\n<p>')}</blockquote>`);
   if (!reading) body = body.replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
   body = body.replace(/<p>(?:✦|\*\s*\*\s*\*|\*\*\*)<\/p>/g, '<div class="section-break" aria-hidden="true">✦</div>');
   // 抽样记下正文段，供 PDF 回读比对
