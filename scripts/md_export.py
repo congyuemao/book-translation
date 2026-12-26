@@ -11,6 +11,7 @@
 """
 import argparse
 import csv
+import json
 import re
 import sys
 from pathlib import Path
@@ -28,6 +29,12 @@ def main():
     a = ap.parse_args()
     root = Path(a.project)
     files = sorted((root / "zh").glob("*.md"))
+    pj = root / "project.json"
+    build = json.loads(pj.read_text(encoding="utf-8")).get("build", {}) if pj.exists() else {}
+    if a.reading:       # 按文件名前缀排除的，同合成 PDF 时一致
+        files = [f for f in files if not any(f.name.startswith(p) for p in build.get("reading_exclude") or [])]
+    ix = root / "build" / f"index_pages{'_阅读版' if a.reading else ''}.json"
+    index_pages = json.loads(ix.read_text(encoding="utf-8")) if ix.exists() else {}
     forbidden = []
     gl = root / "glossary" / "glossary.csv"
     if gl.exists():
@@ -53,12 +60,13 @@ def main():
         for w, right in forbidden:
             if w in body:
                 issues.append(f"{f.name} 禁用译法“{w}”（应作“{right}”）")
-        out = text
+        show = any(f.name.startswith(p) for p in build.get("reading_source_names") or [])
+        out = re.sub(r"\{\{索引:(\d+)\}\}", lambda m: index_pages.get(m[1], ""), text)
         if a.reading:
             out = out.split("\n## 注释与引用")[0]
             out = re.sub(r"⁠?\[\d+\]|【原文待核】", "", out)
         out = re.sub(r"^<!--(?:b\d+[^>]*|file:[^>]*|p\.[^>]*)-->[ \t]*\n?", "", out, flags=re.M)
-        out = re.sub(r"<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?", lambda m: (m[2] or "") if a.reading else f"（{m[1]}，" if m[2] else f"（{m[1]}）", out)
+        out = re.sub(r"<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?", lambda m: (m[2] or "") if a.reading and not show else f"（{m[1]}，" if m[2] else f"（{m[1]}）", out)
         out = re.sub(r"<!--\s*读者[^>]*-->", "", out)
         parts.append(out.strip())
     Path(a.out).write_text("\n\n---\n\n".join(parts) + "\n", encoding="utf-8")
