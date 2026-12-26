@@ -135,7 +135,9 @@ if (mergeRun.status !== 0) fail(`${mergeRun.stdout}${mergeRun.stderr}`);
 const titleKey = s => s.replace(/^#{1,6}\s*/, '').replace(/^第\s*[\d一二三四五六七八九十百]+\s*章\s*/, '').replace(/^\d+\s*[.、．]\s*/, '').replace(/\s+/g, '').trim();
 const chapters = chapterFiles.map((file, index) => {
   const bytes = fs.readFileSync(path.join(zhDir, file));
-  const raw = bytes.toString('utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n').replace(/^<!--b\d+(?:\s+p\.[^\s>]+)?-->[ \t]*\n?/gm, '');
+  const raw = bytes.toString('utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n').replace(/^<!--b\d+(?:\s+p\.[^\s>]+)?-->[ \t]*\n?/gm, '')
+    // 译名后的 <!--原文：김구-->：完整版印成“（김구）”，后面本来就有括注的并在一起（“（김구，1876—1949）”）；阅读版不显示
+    .replace(/<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?/g, (m, src, paren = '') => reading ? paren : `（<span class="src-name"${/^[a-z]{2}$/.test(project.source_lang || '') ? ` lang="${project.source_lang}"` : ''}>${src}</span>${paren ? '，' : '）'}`);
   const heading = raw.match(/^\s*#\s+([^\n]+)\n?/);
   if (!heading) throw new Error(`${file} 开头没有一级标题`);
   const title = heading[1].trim();
@@ -386,7 +388,7 @@ const editionSection = `<section class="edition-page" id="edition"><h1>${escapeH
 <p>${escapeHtml(build.edition_note || '')}</p>${pendingTotal ? `<p>${escapeHtml(defaultNote)}</p>` : ''}<p>原书版权归原作者及权利方所有。</p></section>`;
 
 // 注释的链接样式放在 book.css 前面：项目里旧的 book.css 不用改也能用，想改样式照常覆盖
-const NOTE_CSS = `.endnotes li{list-style:none}.note-num{display:inline-block;min-width:6mm;margin-left:-6mm;font-family:var(--sans,sans-serif);font-size:.9em;font-weight:600;color:var(--accent,#b44230)}
+const NOTE_CSS = `.src-name{font-size:.92em}.src-name:lang(ko){font-family:'Noto Serif KR','Source Han Serif K','Batang',var(--serif,serif)}.endnotes li{list-style:none}.note-num{display:inline-block;min-width:6mm;margin-left:-6mm;font-family:var(--sans,sans-serif);font-size:.9em;font-weight:600;color:var(--accent,#b44230)}
 .note-by{white-space:nowrap}.reading-note{margin-top:5mm;font-size:8.6pt;color:var(--muted,#666)}
 .xref{text-decoration:underline;text-decoration-thickness:.4px;text-underline-offset:2px}
 @media screen{.note-ref{padding:.7em .3em;margin:0 -.3em}.note-ref:target{background:#f5dcc4;border-radius:3px}.note-ref,.endnotes li{scroll-margin-top:35vh}}`;
@@ -414,7 +416,7 @@ function makeHtml(pageMap) {
       ? `#${c.id}{page:${c.id}}@page ${c.id}:left{${off}@bottom-left{content:counter(page) '　　${head}';${runningStyle}}}@page ${c.id}:right{${off}@bottom-right{content:'${name}　　' counter(page);${runningStyle}}}`
       : `#${c.id}{page:${c.id}}@page ${c.id}:left{@top-center{content:''}@top-left{content:'${head}';${runningStyle}}}@page ${c.id}:right{@top-center{content:''}@top-right{content:'${name}';${runningStyle}}}`;
   }).join('\n') : '');
-  return `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}</style></head><body><main id="book">
+  return `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}</style></head><body class="${reading ? 'edition-reading' : 'edition-full'}"><main id="book">
 ${coverSection}${reading ? '' : editionSection}
 <section class="toc-page" id="book-toc"><h1>目录</h1><ol>${toc}</ol>${reading && build.reading_note ? `<p class="reading-note">${escapeHtml(build.reading_note)}</p>` : ''}</section>
 ${renderedChapters.join('\n')}

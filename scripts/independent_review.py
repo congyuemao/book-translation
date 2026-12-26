@@ -99,6 +99,7 @@ FLAG = re.compile(r"据改|原书|原文|译文|中译|英文本")
 
 
 def clean(t):
+    t = re.sub(r"<!--\s*原文[:：][^>]*-->", "", t)          # 译名后附的原文标记，直接去掉，不留空格
     return re.sub(r"\s*<!--.*?-->\s*", " ", t, flags=re.S).strip()
 
 
