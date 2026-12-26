@@ -434,6 +434,7 @@ function makeHtml(pageMap) {
 .cover-page{width:${w}mm;height:${h}mm}`;
   // 样式的页面规则：每章一个命名页，书眉或页脚写本章章名；整页的章首和灰底页不留页边
   const quote = s => s.replace(/['\\]/g, '\\$&');
+  const runningTitle = c => Object.entries(build.running_titles || {}).find(([k]) => c.file.startsWith(k))?.[1] || c.shortTitle; // 章名太长时书眉用的短名
   const runningStyle = 'font-family:var(--sans,sans-serif);font-size:7.2pt;color:#666;white-space:pre';
   const themeCss = !theme ? '' : theme.css + `
 @page plate{size:${w}mm ${h}mm;margin:0;@top-center{content:''}@bottom-center{content:''}}
@@ -442,7 +443,7 @@ function makeHtml(pageMap) {
 .opener-big::before{content:attr(data-n)}
 @media screen{.chapter-opener.opener-page,.plate{width:auto;height:auto;min-height:0;padding-bottom:40px;margin-bottom:28px}}
 ` + (theme.running ? chapters.map(c => {
-    const name = quote(c.number ? `${c.number}${L.wide}${c.shortTitle}` : c.shortTitle), at = theme.running === 'footer' ? 'bottom' : 'top', off = "@top-center{content:''}@bottom-center{content:''}";
+    const name = quote(c.number ? `${c.number}${L.wide}${runningTitle(c)}` : runningTitle(c)), at = theme.running === 'footer' ? 'bottom' : 'top', off = "@top-center{content:''}@bottom-center{content:''}";
     return theme.running === 'footer'
       ? `#${c.id}{page:${c.id}}@page ${c.id}:left{${off}@bottom-left{content:counter(page) '${L.wide2}${head}';${runningStyle}}}@page ${c.id}:right{${off}@bottom-right{content:'${name}${L.wide2}' counter(page);${runningStyle}}}`
       : `#${c.id}{page:${c.id}}@page ${c.id}:left{@top-center{content:''}@top-left{content:'${head}';${runningStyle}}}@page ${c.id}:right{@top-center{content:''}@top-right{content:'${name}';${runningStyle}}}`;
