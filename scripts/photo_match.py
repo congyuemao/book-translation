@@ -11,6 +11,7 @@
     ≥ 0.85     多半是同一张，仍要亲眼看并排图
     0.55–0.85  可疑：同一活动的另一张、构图相近的别的照片，暗的夜景尤其常误配
     < 0.55     不是
+同一张图因为裁切、反差不同，初筛可能只有 0.75，所以 0.6 以上的都看一眼。
 **数字只用来筛，不用来定。** 每张都要看 align 出的并排图，确认是同一瞬间、同一构图，才能换进书里。
 找图的办法、版权和登记见 references/images.md。联网部分走 webget.py（排队、间隔、缓存、限流就停）。
 
@@ -95,7 +96,7 @@ def page_images(url, data):
     out = []
     for s in dict.fromkeys(found):
         s = urllib.parse.urljoin(url, s.strip())
-        if s.startswith("http") and not re.search(r"icon|logo|sprite|banner|\.svg|\.gif|avatar|profile", s, re.I):
+        if s.startswith("http") and not re.search(r"favicon|sprite|\.svg|\.gif|/icons?/|[/_-]logo[._-]", s, re.I):
             out.append(s)
     return out
 
