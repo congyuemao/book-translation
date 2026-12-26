@@ -84,6 +84,21 @@ def drop_ghost_links(writer, printed):
     return dropped
 
 
+def link_index_pages(writer):
+    """索引里的 ixp:123 改成跳到第 123 页的站内链接。返回个数。"""
+    count = 0
+    for page in writer.pages:
+        for ref in page.get("/Annots") or []:
+            annot = ref.get_object()
+            uri = str((annot.get("/A") or {}).get("/URI", ""))
+            if uri.startswith("ixp:"):
+                target = writer.pages[int(uri[4:]) - 1]
+                del annot[NameObject("/A")]
+                annot[NameObject("/Dest")] = ArrayObject([target.indirect_reference, NameObject("/XYZ"), NullObject(), FloatObject(float(target.mediabox.top)), NullObject()])
+                count += 1
+    return count
+
+
 def link_places(reader):
     """每个 #ref- / #note- 链接画在哪里：目标名 → [(页码, 矩形, 注释对象)]，按页码、从上到下排。"""
     placed = {}
@@ -231,6 +246,7 @@ def finalize(source, target, config_path):
     printed = Printed(source)
     links_dropped = drop_ghost_links(writer, printed)
     fix_note_links(writer)
+    index_links = link_index_pages(writer)
     note_pages = {name: places[0][0] for name, places in link_places(writer).items() if name.startswith("ref-")}
     starts = [e["page"] for e in config["outline"] if e["page"] > 0] + [len(reader.pages) + 1]
     lost, children = [], 0
@@ -281,7 +297,7 @@ def finalize(source, target, config_path):
     missing = [t for t in config.get("expectBlocks", []) if not present(t, joined)]
     print(json.dumps({
         "pages": len(final.pages), "bookmarks": sum(not isinstance(x, list) for x in final.outline), "childBookmarks": children, "childBookmarksLost": lost,
-        "links": links_after, "ghostLinksDropped": links_dropped,
+        "links": links_after, "ghostLinksDropped": links_dropped, "indexLinks": index_links,
         "noteLinksChecked": note_links, "noteLinkProblems": note_problems,
         "blankPages": blank, "sparsePages": sparse, "replacementCharacters": joined.count("�"),
         "pendingMarkersInPdf": joined.count("【原文待核】"), "fontResources": resources,

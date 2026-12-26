@@ -133,11 +133,18 @@ const mergeRun = sample ? { status: 0 } : spawnSync(python[0], [...python.slice(
   { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
 if (mergeRun.status !== 0) fail(`${mergeRun.stdout}${mergeRun.stderr}`);
 const titleKey = s => s.replace(/^#{1,6}\s*/, '').replace(/^第\s*[\d一二三四五六七八九十百]+\s*章\s*/, '').replace(/^\d+\s*[.、．]\s*/, '').replace(/\s+/g, '').trim();
+// build.reading_source_names：这些文件（文件名前缀）里的原文括注，阅读版也显示，比如推荐书目，没有原文书名找不到书
+const showSource = file => (build.reading_source_names || []).some(p => file.startsWith(p));
+// 索引页码两版不同：MD 里写 {{索引:N}}，页码放在 build/index_pages[_阅读版].json（项目自己的脚本算），没有这个文件就留空
+const indexPath = path.join(root, `build/index_pages${reading ? '_阅读版' : ''}.json`);
+const indexPages = fs.existsSync(indexPath) ? JSON.parse(fs.readFileSync(indexPath, 'utf8')) : {};
+const indexRefs = n => (indexPages[n] || '').replace(/\d+/g, p => `<a class="ixp" href="ixp:${p}">${p}</a>`);
 const chapters = chapterFiles.map((file, index) => {
   const bytes = fs.readFileSync(path.join(zhDir, file));
   const raw = bytes.toString('utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n').replace(/^<!--b\d+(?:\s+p\.[^\s>]+)?-->[ \t]*\n?/gm, '')
     // 译名后的 <!--原文：김구-->：完整版印成“（김구）”，后面本来就有括注的并在一起（“（김구，1876—1949）”）；阅读版不显示
-    .replace(/<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?/g, (m, src, paren = '') => reading ? paren : `（<span class="src-name"${/^[a-z]{2}$/.test(project.source_lang || '') ? ` lang="${project.source_lang}"` : ''}>${src}</span>${paren ? '，' : '）'}`);
+    .replace(/<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?/g, (m, src, paren = '') => reading && !showSource(file) ? paren : `（<span class="src-name"${/^[a-z]{2}$/.test(project.source_lang || '') ? ` lang="${project.source_lang}"` : ''}>${src}</span>${paren ? '，' : '）'}`)
+    .replace(/\{\{索引:(\d+)\}\}/g, (m, n) => indexRefs(n));
   const heading = raw.match(/^\s*#\s+([^\n]+)\n?/);
   if (!heading) throw new Error(`${file} 开头没有一级标题`);
   const title = heading[1].trim();
@@ -513,6 +520,8 @@ try {
     expectBlocks,
     hasBackCover: backKind !== 'none',
   }));
+  // 网页版没有页码，索引页码只留数字，不做链接
+  if (Object.keys(indexPages).length) fs.writeFileSync(htmlPath, fs.readFileSync(htmlPath, 'utf8').replace(/<a class="ixp"[^>]*>(\d+)<\/a>/g, '$1'), 'utf8');
   const report = runPython(['finalize', draftPath, pdfPath, configPath]);
   const problems = [];
   if (report.replacementCharacters) problems.push(`替换字符 ${report.replacementCharacters} 个`);
