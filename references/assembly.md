@@ -323,3 +323,14 @@ python <skill>/scripts/pdf_sheet.py build/<书名>_阅读版.pdf build/sheet_rea
 - 目视检查过，没有明显问题；
 - 封面和封底每个字都核过，封底的内容能在书里找到依据；
 - 交付说明写明两份 PDF 各自的页数、章数、待核数量、核对范围和还需要用户做的事。
+
+## 出英文版
+
+`project.json` 的 `target_lang` 以 `en` 开头时，`build_book.mjs` 出英文书，其他流程一样：
+
+- 译稿放 `en/`（可用 `build.text_dir` 改），注释区标题写 `## Notes`，章标题写 `# Chapter 1 Title`，互见写 `(►In Focus: 篇名)`；书名、副标题、作者写 `title_en`、`subtitle_en`、`author_en`。
+- 稿子里用直引号，排版时自动换弯引号。译名后的 `<!--原文：…-->`、`<!--读者-->` 用法不变。
+- 章名长，书眉会冲出页边：在 `build.running_titles` 里按文件前缀写短名。
+- 版式另写一份放项目的 `themes/`：中文版式的楷体、首行缩进两格、字距在英文里都不合适。
+- `booktool.py merge`、`check` 只认中文稿，英文项目要自己写段落、数字、专名检查脚本。
+- 从第三种语言译英文时，原书引的英文材料要还原原句；还原不了的是回译，要在书里逐处说明，不能当原话放在引号里不声不响。
