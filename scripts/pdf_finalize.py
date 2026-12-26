@@ -31,6 +31,59 @@ def page_index(reader):
     return {page.indirect_reference.idnum: number for number, page in enumerate(reader.pages, 1)}
 
 
+def open_text(path):
+    """按坐标读 PDF 里实际印出来的字，用来确认链接框下面真有注码。"""
+    try:
+        import pypdfium2
+    except ImportError:
+        raise SystemExit("缺 pypdfium2：注释跳转要按实际印出的注码定位和核对，请先 pip install pypdfium2")
+    return pypdfium2.PdfDocument(str(path))
+
+
+class Printed:
+    def __init__(self, path):
+        self.doc, self.cache = open_text(path), {}
+
+    def text(self, number, rect):
+        if number not in self.cache:
+            self.cache[number] = self.doc[number - 1].get_textpage()
+        x0, y0, x1, y1 = rect
+        return re.sub(r"[\s\u2060]", "", self.cache[number].get_text_bounded(x0 - 1, y0 - 1, x1 + 1, y1 + 1) or "")
+
+    def page(self, number):
+        return normalize(self.doc[number - 1].get_textpage().get_text_range()).replace("\u2060", "")
+
+    def is_mark(self, name, number, rect):
+        """指向 note-…-12 的框里要印着 [12]；指回 ref-…-12 的框里要印着 12."""
+        k = name.rsplit("-", 1)[1]
+        return (f"[{k}]" if name.startswith("note-") else f"{k}.") in self.text(number, rect)
+
+
+def drop_ghost_links(writer, printed):
+    """Chrome 在分页处会给同一个链接多画一个框，留在前一页或后一页，下面没有字，有的还在纸外。点到会乱跳，拿它定位也会错页。
+    注释链接的框里没有对应注码的、别的站内链接框里一个字都没有的，都删掉。返回删掉的个数。"""
+    dropped = 0
+    for number, page in enumerate(writer.pages, 1):
+        annots = page.get("/Annots")
+        if not annots:
+            continue
+        keep, seen = ArrayObject(), set()
+        for ref in annots.get_object():
+            annot = ref.get_object()
+            dest = annot.get("/Dest") or (annot.get("/A") or {}).get("/D")
+            if isinstance(dest, str):
+                name, rect = dest.lstrip("/"), [float(v) for v in annot["/Rect"]]
+                good = printed.is_mark(name, number, rect) if name.startswith(("ref-", "note-")) else bool(printed.text(number, rect))
+                same = (name, *(round(v) for v in rect))      # 同一位置重画一遍的也只留一个
+                if not good or same in seen:
+                    dropped += 1
+                    continue
+                seen.add(same)
+            keep.append(ref)
+        page[NameObject("/Annots")] = keep
+    return dropped
+
+
 def link_places(reader):
     """每个 #ref- / #note- 链接画在哪里：目标名 → [(页码, 矩形, 注释对象)]，按页码、从上到下排。"""
     placed = {}
@@ -73,9 +126,13 @@ def fix_note_links(writer):
             annot[NameObject("/Rect")] = ArrayObject([FloatObject(round(v, 2)) for v in (x0 - 2.5, y0 - 3, x1 + 2.5, y1 + 3)])
 
 
-def check_note_links(reader):
-    """逐条核对：正文注号 → 注释 → 正文注号，来回都落在对的页、对的高度。返回 (来回都通的条数, 问题)。"""
+def check_note_links(reader, printed):
+    """逐条核对：正文注号 → 注释 → 正文注号，来回都落在对的页、对的高度。返回 (来回都通的条数, 问题)。
+    位置以成品里实际印着注码的地方为准（printed 按坐标读字），不能拿链接框自己证明自己：
+    以前就是这样把 75 处跳到前一页的当成通过了。"""
     anchors, placed = anchor_places(reader)
+    ghosts = [f"{name} 在第 {number} 页的链接框里没有对应的注码" for name, places in placed.items()
+              for number, rect, _ in places if not printed.is_mark(name, number, rect)]
     index = {page.indirect_reference.idnum: number for number, page in enumerate(reader.pages, 1)}
     dests = reader.trailer["/Root"].get("/Dests", {})
     dests = dests.get_object() if dests else {}
@@ -88,10 +145,12 @@ def check_note_links(reader):
         number, rect = anchors[name]
         return index.get(dest.raw_get(0).idnum if hasattr(dest, "raw_get") else list.__getitem__(dest, 0).idnum) == number and 0 <= float(dest[3]) - rect[3] <= 80
 
-    good, problems = 0, []
+    good, problems = 0, ghosts
     for name in sorted(k for k in placed if k.startswith("note-")):
         ref = "ref-" + name[len("note-"):]
-        if ref not in placed:
+        if len(placed[name]) != 1 or len(placed.get(ref, [0])) != 1:
+            problems.append(f"{name} 的链接框不是正好一个")
+        elif ref not in placed:
             problems.append(f"{name} 没有回正文的链接")
         elif not lands(name):
             problems.append(f"{name} 跳到注释时落点不对")
@@ -169,21 +228,39 @@ def finalize(source, target, config_path):
     writer = PdfWriter()
     writer.clone_document_from_reader(reader)
     writer.root_object.pop(NameObject("/Outlines"), None)
+    printed = Printed(source)
+    links_dropped = drop_ghost_links(writer, printed)
     fix_note_links(writer)
+    note_pages = {name: places[0][0] for name, places in link_places(writer).items() if name.startswith("ref-")}
+    starts = [e["page"] for e in config["outline"] if e["page"] > 0] + [len(reader.pages) + 1]
+    lost, children = [], 0
     for entry in config["outline"]:
         page = entry["page"]  # 负数表示从末尾数，封底用 -1
-        writer.add_outline_item(entry["title"], page - 1 if page > 0 else len(reader.pages) + page)
+        parent = writer.add_outline_item(entry["title"], page - 1 if page > 0 else len(reader.pages) + page, is_open=False)
+        # 章内附录短文做成二级书签：在本章范围内找印着“栏目名＋题目”的那一页（“►深入了解：某文”是互见，不算）
+        end = min((s for s in starts if s > page), default=len(reader.pages) + 1)
+        for child in entry.get("children", []):
+            if child.get("notes"):
+                at = note_pages.get(child["notes"])
+            else:
+                pattern = re.compile(r"(?<!►)" + re.escape(normalize(child["kicker"])) + r"[：:]?" + re.escape(normalize(child["title"])))
+                at = next((n for n in range(page, end) if pattern.search(printed.page(n))), None)
+            if at is None:
+                lost.append(child["title"])
+                continue
+            writer.add_outline_item(child["title"], at - 1, parent=parent)
+            children += 1
     writer.add_metadata(config["metadata"])
     writer.root_object[NameObject("/PageMode")] = NameObject("/UseOutlines")
     with open(target, "wb") as stream:
         writer.write(stream)
 
     final = PdfReader(target)
-    if len(final.pages) != len(reader.pages) or len(final.outline) != len(config["outline"]):
+    if len(final.pages) != len(reader.pages) or sum(not isinstance(x, list) for x in final.outline) != len(config["outline"]):
         raise ValueError("页数或书签数量不一致")
     links_before = sum(len(p.get("/Annots", []) or []) for p in reader.pages)
     links_after = sum(len(p.get("/Annots", []) or []) for p in final.pages)
-    if links_before != links_after:
+    if links_before - links_dropped != links_after:
         raise ValueError("收尾时丢失了链接")
 
     texts = [p.extract_text() or "" for p in final.pages]
@@ -198,12 +275,13 @@ def finalize(source, target, config_path):
         elif 0 < size < 80:
             sparse.append([number, size])
     resources, unembedded = fonts_report(final)
-    note_links, note_problems = check_note_links(final)
+    note_links, note_problems = check_note_links(final, Printed(target))
     joined = normalize("".join(texts))
     radicals = len(re.findall(r"[\u2e80-\u2fdf]", "".join(texts)))
     missing = [t for t in config.get("expectBlocks", []) if not present(t, joined)]
     print(json.dumps({
-        "pages": len(final.pages), "bookmarks": len(final.outline), "links": links_after,
+        "pages": len(final.pages), "bookmarks": sum(not isinstance(x, list) for x in final.outline), "childBookmarks": children, "childBookmarksLost": lost,
+        "links": links_after, "ghostLinksDropped": links_dropped,
         "noteLinksChecked": note_links, "noteLinkProblems": note_problems,
         "blankPages": blank, "sparsePages": sparse, "replacementCharacters": joined.count("�"),
         "pendingMarkersInPdf": joined.count("【原文待核】"), "fontResources": resources,

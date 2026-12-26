@@ -499,11 +499,17 @@ try {
     pageMap = next;
   }
   if (!stable) throw new Error('目录页码四轮内没有稳定。');
-  const outline = [{ title: '封面', page: 1 }, { title: '目录', page: pageMap['book-toc'] }, ...chapters.map(c => ({ title: c.title, page: pageMap[c.id] })), ...(backKind === 'none' ? [] : [{ title: '封底', page: -1 }])];
+  // 二级书签：附录短文和本章注释
+  const subEntries = (c, html) => [
+    ...(structure.feature ? [...html.matchAll(/<h2 id="feature-[^"]+">([\s\S]*?)<\/h2>/g)].map(m => ({ kicker: structure.feature,
+      title: bare(m[1].replace(/<a class="note-ref"[\s\S]*?<\/a>/g, '').replace(/\u2060/g, '')).replace(new RegExp(`^${escapeRegExp(structure.feature)}[：:]?\\s*`), '').trim() })) : []),
+    ...(html.includes(`id="note-${c.id}-1"`) ? [{ title: '注释', notes: `ref-${c.id}-1` }] : []),
+  ];
+  const outline = [{ title: '封面', page: 1 }, { title: '目录', page: pageMap['book-toc'] }, ...chapters.map((c, i) => ({ title: c.title, page: pageMap[c.id], children: subEntries(c, renderedChapters[i]) })), ...(backKind === 'none' ? [] : [{ title: '封底', page: -1 }])];
   const configPath = path.join(tempDir, `finalize${sample ? '_sample_' + themeName : ''}${editionSuffix}.json`);
   fs.writeFileSync(configPath, JSON.stringify({
     outline,
-    metadata: { '/Title': title, '/Author': project.author_zh || project.author_source || '', '/Subject': reading ? '中文译本（阅读版）' : '中文译本', '/Creator': 'book-translation skill' },
+    metadata: { '/Title': reading ? `${title}（阅读版）` : title, '/Author': project.author_zh || project.author_source || '', '/Subject': reading ? '中文译本（阅读版）' : '中文译本', '/Creator': 'book-translation skill' },
     expectBlocks,
     hasBackCover: backKind !== 'none',
   }));
@@ -515,6 +521,7 @@ try {
   if (report.sampleBlocksMissingFromPdf.length) problems.push(`抽样段落未在 PDF 中找到 ${report.sampleBlocksMissingFromPdf.length} 处`);
   if (!reading && dom.noteRefs !== dom.endnotes) problems.push(`注号 ${dom.noteRefs} 个，注释 ${dom.endnotes} 条`);
   if (report.noteLinkProblems.length) problems.push(`注释来回跳转有 ${report.noteLinkProblems.length} 处不对：${report.noteLinkProblems.slice(0, 5).join('；')}`);
+  if (report.childBookmarksLost.length) problems.push(`找不到这些短文的页码，没做成书签：${report.childBookmarksLost.slice(0, 5).join('；')}`);
   if (report.noteLinksChecked !== dom.noteRefs) problems.push(`正文注号 ${dom.noteRefs} 个，PDF 里能来回跳的只有 ${report.noteLinksChecked} 个`);
   if (!reading && !sample && dom.pendingMarkers !== pendingTotal) problems.push('HTML 中的待核标记数量不对');
   if (reading && report.pendingMarkersInPdf) problems.push('阅读版里还有待核标记');

@@ -217,7 +217,7 @@ python <skill>/scripts/halftone.py cover/src/photo.jpg cover/src/photo_duo.png -
 
 正文插图在译文里写成 `![图注](images/fig1.png)`，路径相对 `zh/`、`source/` 或项目根目录都可以（脚本依次找）。合成时图片会内嵌进 PDF 和单文件 HTML，找不到图就报错停下。
 
-依赖：Node.js 22+，`marked`、`playwright`，Python 的 `pypdf`、`fonttools`、`brotli`，以及本机的 Chrome 或 Edge（不必下载 Playwright 自带的浏览器）。脚本会分别去找装了 `pypdf` 和 `fonttools` 的 Python，两者不必在同一个环境。
+依赖：Node.js 22+，`marked`、`playwright`，Python 的 `pypdf`、`pypdfium2`、`fonttools`、`brotli`，以及本机的 Chrome 或 Edge（不必下载 Playwright 自带的浏览器）。脚本会分别去找装了 `pypdf` 和 `fonttools` 的 Python，两者不必在同一个环境。
 
 ```bash
 node <skill>/scripts/build_book.mjs .             # 两份都出
@@ -266,7 +266,13 @@ python -m pip install -r <skill>/scripts/requirements.txt
 - 自己加样式：在项目的 `themes/` 或这里放一个 CSS，开头注释里写 `running`、`opener`、`discussion`、`feature-index` 四个开关，照现有三个抄。
 - 整页色块会让原书每页的结构更清楚。排版前先翻一遍原书的章首、讨论题、附录、页脚，这些层次译本最容易压平。
 
-**注释是双向链接。** 点正文注号到注释，点注释条首的序号回到正文，条末不再加箭头或页码。`见第5章`这类互见也有链接。Chrome 给的落点在元素上方一截，元素在页首时会落到前一页，所以 `pdf_finalize.py` 按链接的真实位置重写落点，并逐条核对来回；`validation.json` 的 `noteLinksChecked` 应等于注号数，对不上算不通过。
+**注释是双向链接。** 点正文注号到注释，点注释条首的序号回到正文，条末不再加箭头或页码。`见第5章`这类互见也有链接。Chrome 给的落点在元素上方一截，元素在页首时会落到前一页，而且会在分页处给同一个链接多画看不见的框，所以 `pdf_finalize.py` 用 `pypdfium2` 按坐标读字，只认框里真印着注码的那一个，其余删掉（`ghostLinksDropped`），再重写落点、逐条核对来回；`validation.json` 的 `noteLinksChecked` 应等于注号数，对不上算不通过。
+
+**检查不能自己证明自己。** 有一版拿链接框的位置定落点，又拿同一批框去核对，报告“629 条全部通过”，外部审校一查，75 条点回去是前一页。核对要用另一条路取证（实际印出的字、另一个 PDF 库），第一次用的检查先拿几条肉眼点一遍。
+
+**二级书签：** 各章的附录短文（`build.structure.feature`）和注释自动做成二级书签；找不到页码的会报错。
+
+**勘误注哪些进阅读版：** 正文已经改正的，勘误经过只留完整版。正文照原文译出、注里指出不准确的（牵涉作者论述、图说、因果先后），阅读版也要显示，否则读者只看到错的那句。写完把注遮住读一遍正文，会误会的就得留。
 
 中文字体默认用 Noto Serif SC 和 Noto Sans SC（可从项目的 `fonts/`、`BOOK_FONT_DIR` 或系统字体目录找到），脚本按全书用字生成子集并嵌入 HTML 和 PDF，HTML 因此可离线阅读。**这一步不只是为了好看**：直接用系统里的这两个字体时，Chrome 会把“一”“马”等字写成部首码位，PDF 看着正常，复制和搜索却对不上。
 

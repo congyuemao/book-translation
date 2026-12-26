@@ -1,7 +1,7 @@
 pypdf>=6.10
 fonttools>=4.55
 brotli>=1.1
-pypdfium2>=4.30  # 可选：把 PDF 页转成图片做目视检查
+pypdfium2>=4.30  # 核对注释跳转（按坐标读实际印出的注码），也用来把 PDF 页转成图片
 numpy>=1.24  # 可选：detext.py、image_text.py 改图内文字，halftone.py 网点图，photo_match.py 找彩色原片，scan_shrink.py
 pillow>=10.0  # 可选：以上改图脚本、pdf_sheet.py，复刻版式排版器转图片
 pymupdf>=1.24  # 可选：scan_shrink.py 压小扫描件
