@@ -51,6 +51,28 @@ if (themeName !== 'default') {
   const flag = name => css.match(new RegExp(`^\\s*(?:/\\*\\s*)?${name}:\\s*([\\w-]+)`, 'm'))?.[1];
   theme = { name: themeName, css, running: flag('running'), openerPage: flag('opener') === 'page', discussionPage: flag('discussion') === 'page', featureIndex: flag('feature-index') === 'page' };
 }
+// ---------- 成品语言 ----------
+// 默认出中文书。project.json 的 target_lang 以 en 开头时出英文书：译稿放 build.text_dir（默认 en/），注释区标题写 “## Notes”，
+// 章标题写 “# Chapter 1 Title”，书名、副标题、作者写 title_en、subtitle_en、author_en；稿子里用直引号，排版时换成弯引号。
+const english = /^en\b/i.test(project.target_lang || '');
+const L = english ? {
+  htmlLang: project.target_lang, textDir: build.text_dir || 'en', notes: 'Notes', notesFull: 'Notes', contents: 'Contents', cover: 'Cover', back: 'Back cover',
+  readingSuffix: '_Reading', readingTitle: s => `${s} (Reading Edition)`, subject: 'English translation', subjectReading: 'English translation (reading edition)',
+  rights: 'Copyright in the original work belongs to its authors and rights holders.', backTo: 'Back to the text', number: n => `Chapter ${n}`,
+  srcOpen: ' (', srcJoin: ', ', srcClose: ')', wide: '  ', wide2: '    ',
+} : {
+  htmlLang: 'zh-Hans', textDir: build.text_dir || 'zh', notes: '注释', notesFull: '注释与引用', contents: '目录', cover: '封面', back: '封底',
+  readingSuffix: '_阅读版', readingTitle: s => `${s}（阅读版）`, subject: '中文译本', subjectReading: '中文译本（阅读版）',
+  rights: '原书版权归原作者及权利方所有。', backTo: '回到正文', number: n => `第${n}章`,
+  srcOpen: '（', srcJoin: '，', srcClose: '）', wide: '　', wide2: '　　',
+};
+const target = { title: english ? project.title_en : project.title_zh, subtitle: english ? project.subtitle_en : project.subtitle_zh, author: english ? project.author_en : project.author_zh };
+// 直引号换弯引号：看前一个字符（跳过 * 和 _）是不是空白、开括号或破折号
+const curly = s => s.replace(/["']/g, (q, i) => {
+  let j = i - 1; while (j >= 0 && /[*_]/.test(s[j])) j--;
+  const open = j < 0 || /[\s(\[{\u2014\u2013\/\u201c\u2018]/.test(s[j]) || (/["']/.test(s[j]) && s[j] !== q && (j === 0 || /[\s(\[]/.test(s[j - 1])));
+  return q === '"' ? (open ? '\u201c' : '\u201d') : open && !/^\d0s\b/.test(s.slice(i + 1)) ? '\u2018' : '\u2019';
+});
 const structure = build.structure || {}; // {"discussion": "一起讨论", "feature": "深入了解", "source": "资料来源"}
 const home = process.env.USERPROFILE || process.env.HOME || '';
 const codexRuntime = process.env.CODEX_RUNTIME_DIR || path.join(home, '.cache/codex-runtimes/codex-primary-runtime/dependencies');
@@ -119,31 +141,31 @@ fs.mkdirSync(tempDir, { recursive: true });
 
 const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const PENDING = '【原文待核】';
-const NOTES_HEADING = /^##\s+注释与引用\s*$/m;
+const NOTES_HEADING = english ? /^##\s+Notes\s*$/m : /^##\s+注释与引用\s*$/m;
 const NOTE_REF = /\\?\[(\d+)\\?\](?!\()|〔(\d+)〕/g;
 
 // ---------- 读章节 ----------
-const zhDir = path.join(root, 'zh');
+const zhDir = path.join(root, L.textDir);
 const removedEchoes = [];
 const chapterFiles = fs.readdirSync(zhDir).filter(n => n.endsWith('.md')).sort();
 if (!chapterFiles.length) fail(`${zhDir} 里没有章节`);
 // 全书中文 MD 随成品保留。合并文件有人工修改还没写回时，merge 会拒绝，这里就停下，免得用旧稿出书。
 // 出样张时不合并：几种样式常常同时跑，会抢着写合并文件
-const mergeRun = sample ? { status: 0 } : spawnSync(python[0], [...python.slice(1), path.join(scriptDir, 'booktool.py'), 'merge', root],
+const mergeRun = sample || english ? { status: 0 } : spawnSync(python[0], [...python.slice(1), path.join(scriptDir, 'booktool.py'), 'merge', root],
   { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
 if (mergeRun.status !== 0) fail(`${mergeRun.stdout}${mergeRun.stderr}`);
 const titleKey = s => s.replace(/^#{1,6}\s*/, '').replace(/^第\s*[\d一二三四五六七八九十百]+\s*章\s*/, '').replace(/^\d+\s*[.、．]\s*/, '').replace(/\s+/g, '').trim();
 // build.reading_source_names：这些文件（文件名前缀）里的原文括注，阅读版也显示，比如推荐书目，没有原文书名找不到书
 const showSource = file => (build.reading_source_names || []).some(p => file.startsWith(p));
 // 索引页码两版不同：MD 里写 {{索引:N}}，页码放在 build/index_pages[_阅读版].json（项目自己的脚本算），没有这个文件就留空
-const indexPath = path.join(root, `build/index_pages${reading ? '_阅读版' : ''}.json`);
+const indexPath = path.join(root, `build/index_pages${reading ? L.readingSuffix : ''}.json`);
 const indexPages = fs.existsSync(indexPath) ? JSON.parse(fs.readFileSync(indexPath, 'utf8')) : {};
 const indexRefs = n => (indexPages[n] || '').replace(/\d+/g, p => `<a class="ixp" href="ixp:${p}">${p}</a>`);
 const chapters = chapterFiles.map((file, index) => {
   const bytes = fs.readFileSync(path.join(zhDir, file));
-  const raw = bytes.toString('utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n').replace(/^<!--b\d+(?:\s+p\.[^\s>]+)?-->[ \t]*\n?/gm, '')
+  const raw = (english ? curly : s => s)(bytes.toString('utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n')).replace(/^<!--b\d+(?:\s+p\.[^\s>]+)?-->[ \t]*\n?/gm, '')
     // 译名后的 <!--原文：김구-->：完整版印成“（김구）”，后面本来就有括注的并在一起（“（김구，1876—1949）”）；阅读版不显示
-    .replace(/<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?/g, (m, src, paren = '') => reading && !showSource(file) ? paren : `（<span class="src-name"${/^[a-z]{2}$/.test(project.source_lang || '') ? ` lang="${project.source_lang}"` : ''}>${src}</span>${paren ? '，' : '）'}`)
+    .replace(english ? /<!--\s*原文[:：]\s*([^>]*?)\s*-->( \()?/g : /<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?/g, (m, src, paren = '') => reading && !showSource(file) ? paren : `${L.srcOpen}<span class="src-name"${/^[a-z]{2}$/.test(project.source_lang || '') ? ` lang="${project.source_lang}"` : ''}>${src}</span>${paren ? L.srcJoin : L.srcClose}`)
     .replace(/\{\{索引:(\d+)\}\}/g, (m, n) => indexRefs(n));
   const heading = raw.match(/^\s*#\s+([^\n]+)\n?/);
   if (!heading) throw new Error(`${file} 开头没有一级标题`);
@@ -155,9 +177,9 @@ const chapters = chapterFiles.map((file, index) => {
     body = body.slice(body.indexOf('\n') < 0 ? body.length : body.indexOf('\n') + 1).trimStart();
   }
   if (/^#\s+/m.test(body)) throw new Error(`${file} 里有多余的一级标题`);
-  const cm = title.match(/^第\s*([\d一二三四五六七八九十百]+)\s*章\s*(.*)$/);
+  const cm = title.match(english ? /^Chapter\s+(\d+)[:.]?\s+(.*)$/ : /^第\s*([\d一二三四五六七八九十百]+)\s*章\s*(.*)$/);
   return {
-    file, id: `sec-${index + 1}`, title, shortTitle: cm?.[2] || title, number: cm ? `第${cm[1]}章` : '',
+    file, id: `sec-${index + 1}`, title, shortTitle: cm?.[2] || title, number: cm ? L.number(cm[1]) : '', n: cm?.[1] || '',
     kind: cm ? 'chapter' : 'frontmatter', body, sha256: createHash('sha256').update(bytes).digest('hex'),
   };
 });
@@ -210,10 +232,12 @@ function md(src, file, part, inline = false) {
   return parse(src);
 }
 // 注释双向链接：正文注号跳到注释，注释条首的序号跳回正文注号所在处。
-const backNumber = (id, n) => `<a class="note-num" href="#ref-${id}-${n}" title="回到正文">${n}.</a>`;
+const backNumber = (id, n) => `<a class="note-num" href="#ref-${id}-${n}" title="${L.backTo}">${n}.</a>`;
 // 注释里“详见第5章”“参见本书第3章”这类互见，链到那一章
-const chapterByNumber = new Map(chapters.filter(c => c.number).map(c => [c.number.slice(1, -1), c.id]));
-const linkChapters = html => html.replace(/——(译者注|校注|编者注|原注)(?=[。]?\s*(?:<|$))/g, '<span class="note-by">——$1</span>').replace(/((?:详见|参见|参看|另见|见)(?:本书)?)第\s*(\d+|[一二三四五六七八九十]+)\s*章/g,
+const chapterByNumber = new Map(chapters.filter(c => c.number).map(c => [c.n, c.id]));
+const linkChapters = english
+  ? html => html.replace(/\s*—(Trans\.)/g, ' <span class="note-by">—$1</span>').replace(/\bChapter (\d+)\b/g, (m, n) => chapterByNumber.has(n) ? `<a class="xref" href="#${chapterByNumber.get(n)}">${m}</a>` : m)
+  : html => html.replace(/——(译者注|校注|编者注|原注)(?=[。]?\s*(?:<|$))/g, '<span class="note-by">——$1</span>').replace(/((?:详见|参见|参看|另见|见)(?:本书)?)第\s*(\d+|[一二三四五六七八九十]+)\s*章/g,
   (m, lead, n) => chapterByNumber.has(n) ? `${lead}<a class="xref" href="#${chapterByNumber.get(n)}">第${n}章</a>` : m);
 // 正文里“►深入了解：某文”的互见，链到同一章里那篇短文
 const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -255,9 +279,9 @@ function applyStructure(body, c) {
   return { body, art };
 }
 // 长标题先在冒号、引号处断行，没有的在“的”字后断，免得剩一个字单独成行
-const titlePhrases = s => s.split(/[：“]/.test(s) ? /(?<=：)|(?=“)/ : /(?<=^.{3,11}的)(?=.{4,}$)/).map(p => `<span class="phrase">${escapeHtml(p).replace(/[一二三四五六七八九十]+月(?:至[一二三四五六七八九十]+月)?/g, '<span class="note-by">$&</span>')}</span>`).join('');
+const titlePhrases = s => english ? s.split(/(?<=:) /).map(p => `<span class="phrase">${escapeHtml(p)}</span>`).join(' ') : s.split(/[：“]/.test(s) ? /(?<=：)|(?=“)/ : /(?<=^.{3,11}的)(?=.{4,}$)/).map(p => `<span class="phrase">${escapeHtml(p).replace(/[一二三四五六七八九十]+月(?:至[一二三四五六七八九十]+月)?/g, '<span class="note-by">$&</span>')}</span>`).join('');
 function themedOpener(c, text, art) {
-  const big = c.number ? `<span class="opener-big" aria-hidden="true" data-n="${escapeHtml(c.number.slice(1, -1))}"></span>` : '';
+  const big = c.number ? `<span class="opener-big" aria-hidden="true" data-n="${escapeHtml(c.n)}"></span>` : '';
   return `<header class="chapter-opener${theme.openerPage && c.number ? ' opener-page' : ''}">${theme.name === 'yuanban' ? text : `<div class="opener-block">${big}${text}</div>`}${art}</header>`;
 }
 function renderChapter(c) {
@@ -283,15 +307,15 @@ function renderChapter(c) {
       kept.push(text);
       return `⁠<a class="note-ref" id="ref-${c.id}-${kept.length}" href="#note-${c.id}-${kept.length}">[${kept.length}]</a>`;
     }).replaceAll(PENDING, '');
-    if (kept.length) notesHtml = `<section class="endnotes" aria-label="注释"><h2>注释</h2><ol>${kept.map((t, i) => `<li id="note-${c.id}-${i + 1}">${backNumber(c.id, i + 1)}${linkChapters(md(t, c.file, '注释', true))}</li>`).join('')}</ol></section>`;
-    for (const m of prose.matchAll(/[见参]注\s*\d+|注释\s*\d+|第\s*\d+\s*条注|译者说明|校注/g)) noteCrossRefs.push(`${c.file}：${m[0]}`);
+    if (kept.length) notesHtml = `<section class="endnotes" aria-label="${L.notes}"><h2>${L.notes}</h2><ol>${kept.map((t, i) => `<li id="note-${c.id}-${i + 1}">${backNumber(c.id, i + 1)}${linkChapters(md(t, c.file, '注释', true))}</li>`).join('')}</ol></section>`;
+    for (const m of prose.matchAll(english ? /\bsee notes? \d+|\bnote \d+ (?:above|below)/gi : /[见参]注\s*\d+|注释\s*\d+|第\s*\d+\s*条注|译者说明|校注/g)) noteCrossRefs.push(`${c.file}：${m[0]}`);
   } else {
     prose = prose.replace(NOTE_REF, (match, a, b) => `\u2060<a class="note-ref" id="ref-${c.id}-${a || b}" href="#note-${c.id}-${a || b}">[${a || b}]</a>`);
     if (parts.length === 2) {
       let i = 0;
       const notes = linkChapters(md(parts[1], c.file, '注释')).replace(/<li>(<p>)?/g, (m, p = '') => `<li id="note-${c.id}-${++i}">${p}${backNumber(c.id, i)}`)
         .replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
-      notesHtml = `<section class="endnotes" aria-label="注释与引用"><h2>注释与引用</h2>${notes}</section>`;
+      notesHtml = `<section class="endnotes" aria-label="${L.notesFull}"><h2>${L.notesFull}</h2>${notes}</section>`;
     }
   }
   let body = md(prose, c.file, '正文');
@@ -368,9 +392,9 @@ function coverHtml() {
   const html = path.join(coverDir, 'cover.html');
   if (fs.existsSync(html)) { coverKind = 'html'; return fs.readFileSync(html, 'utf8'); }
   const image = findCoverImage('cover');
-  if (image) { coverKind = 'image'; return `<section class="cover-page cover-image" id="cover"><img src="${imageData(image)}" alt="封面"></section>`; }
+  if (image) { coverKind = 'image'; return `<section class="cover-page cover-image" id="cover"><img src="${imageData(image)}" alt="${L.cover}"></section>`; }
   coverKind = 'text';
-  return `<section class="cover-page cover-text" id="cover"><div class="cover-title">${escapeHtml(project.title_zh || project.title_source)}</div>${project.subtitle_zh ? `<div class="cover-subtitle">${escapeHtml(project.subtitle_zh)}</div>` : ''}<div class="cover-author">${escapeHtml(project.author_zh || project.author_source || '')}</div><div class="cover-original">${escapeHtml(project.title_source || '')}</div></section>`;
+  return `<section class="cover-page cover-text" id="cover"><div class="cover-title">${escapeHtml(target.title || project.title_source)}</div>${target.subtitle ? `<div class="cover-subtitle">${escapeHtml(target.subtitle)}</div>` : ''}<div class="cover-author">${escapeHtml(target.author || project.author_source || '')}</div><div class="cover-original">${escapeHtml(project.title_source || '')}</div></section>`;
 }
 const coverSection = coverHtml();
 let backKind = 'none';
@@ -385,14 +409,14 @@ function backHtml() {
   const image = findCoverImage('back');
   if (!image) return '';
   backKind = 'image';
-  return `<section class="cover-page cover-image back-cover" id="back-cover"><img src="${imageData(image)}" alt="封底"></section>`;
+  return `<section class="cover-page cover-image back-cover" id="back-cover"><img src="${imageData(image)}" alt="${L.back}"></section>`;
 }
 const backSection = backHtml();
-const title = project.title_zh || project.title_source;
+const title = target.title || project.title_source;
 const defaultNote = `正文或注释中的“${PENDING}”表示该处引文或出处尚未落实。`;
-const editionSection = `<section class="edition-page" id="edition"><h1>${escapeHtml(title)}</h1>${project.subtitle_zh ? `<p class="edition-meta">${escapeHtml(project.subtitle_zh)}</p>` : ''}<div class="edition-rule"></div>
+const editionSection = `<section class="edition-page" id="edition"><h1>${escapeHtml(title)}</h1>${target.subtitle ? `<p class="edition-meta">${escapeHtml(target.subtitle)}</p>` : ''}<div class="edition-rule"></div>
 <p class="edition-meta">${escapeHtml(project.title_source || '')}${project.author_source ? ' · ' + escapeHtml(project.author_source) : ''}</p>
-<p>${escapeHtml(build.edition_note || '')}</p>${pendingTotal ? `<p>${escapeHtml(defaultNote)}</p>` : ''}<p>原书版权归原作者及权利方所有。</p></section>`;
+<p>${escapeHtml(english ? curly(build.edition_note || '') : build.edition_note || '')}</p>${pendingTotal ? `<p>${escapeHtml(defaultNote)}</p>` : ''}<p>${L.rights}</p></section>`;
 
 // 注释的链接样式放在 book.css 前面：项目里旧的 book.css 不用改也能用，想改样式照常覆盖
 const NOTE_CSS = `.src-name{font-size:.92em}.src-name:lang(ko){font-family:'Noto Serif KR','Source Han Serif K','Batang',var(--serif,serif)}.endnotes li{list-style:none}.note-num{display:inline-block;min-width:6mm;margin-left:-6mm;font-family:var(--sans,sans-serif);font-size:.9em;font-weight:600;color:var(--accent,#b44230)}
@@ -418,14 +442,14 @@ function makeHtml(pageMap) {
 .opener-big::before{content:attr(data-n)}
 @media screen{.chapter-opener.opener-page,.plate{width:auto;height:auto;min-height:0;padding-bottom:40px;margin-bottom:28px}}
 ` + (theme.running ? chapters.map(c => {
-    const name = quote(c.number ? `${c.number}　${c.shortTitle}` : c.shortTitle), at = theme.running === 'footer' ? 'bottom' : 'top', off = "@top-center{content:''}@bottom-center{content:''}";
+    const name = quote(c.number ? `${c.number}${L.wide}${c.shortTitle}` : c.shortTitle), at = theme.running === 'footer' ? 'bottom' : 'top', off = "@top-center{content:''}@bottom-center{content:''}";
     return theme.running === 'footer'
-      ? `#${c.id}{page:${c.id}}@page ${c.id}:left{${off}@bottom-left{content:counter(page) '　　${head}';${runningStyle}}}@page ${c.id}:right{${off}@bottom-right{content:'${name}　　' counter(page);${runningStyle}}}`
+      ? `#${c.id}{page:${c.id}}@page ${c.id}:left{${off}@bottom-left{content:counter(page) '${L.wide2}${head}';${runningStyle}}}@page ${c.id}:right{${off}@bottom-right{content:'${name}${L.wide2}' counter(page);${runningStyle}}}`
       : `#${c.id}{page:${c.id}}@page ${c.id}:left{@top-center{content:''}@top-left{content:'${head}';${runningStyle}}}@page ${c.id}:right{@top-center{content:''}@top-right{content:'${name}';${runningStyle}}}`;
   }).join('\n') : '');
-  return `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}</style></head><body class="${reading ? 'edition-reading' : 'edition-full'}"><main id="book">
+  return `<!doctype html><html lang="${L.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}</style></head><body class="${reading ? 'edition-reading' : 'edition-full'}"><main id="book">
 ${coverSection}${reading ? '' : editionSection}
-<section class="toc-page" id="book-toc"><h1>目录</h1><ol>${toc}</ol>${reading && build.reading_note ? `<p class="reading-note">${escapeHtml(build.reading_note)}</p>` : ''}</section>
+<section class="toc-page" id="book-toc"><h1>${L.contents}</h1><ol>${toc}</ol>${reading && build.reading_note ? `<p class="reading-note">${escapeHtml(english ? curly(build.reading_note) : build.reading_note)}</p>` : ''}</section>
 ${renderedChapters.join('\n')}
 ${backSection}</main></body></html>`;
 }
@@ -446,8 +470,8 @@ function fontFaces() {
   const sources = [['BookSerif', findFont(['NotoSerifSC-VF.ttf', 'NotoSerifSC[wght].ttf', 'NotoSerifSC-Regular.ttf']), '200 900'],
     ['BookSans', findFont(['NotoSansSC-VF.ttf', 'NotoSansSC[wght].ttf', 'NotoSansSC-Regular.ttf']), '100 900']];
   if (sources.some(s => !s[1])) { fontNote.reason = '找不到 Noto Serif SC / Noto Sans SC'; return ''; }
-  const text = [...new Set([project.title_zh, project.subtitle_zh, project.author_zh, project.title_source, project.author_source, build.edition_note, build.running_head, defaultNote,
-    '封面目录原书版权归原作者及权利方所有注释与引用第章阅读版0123456789.', ...chapters.map(c => c.title + c.body), coverKind === 'html' ? coverSection : '', backKind === 'html' ? backSection : ''].filter(Boolean).join(''))].join('');
+  const text = [...new Set([target.title, target.subtitle, target.author, project.title_source, project.author_source, build.edition_note, build.running_head, defaultNote,
+    english ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,:;()[]' + Object.values(L).filter(v => typeof v === 'string').join('') : '封面目录原书版权归原作者及权利方所有注释与引用第章阅读版0123456789.', ...chapters.map(c => c.title + c.body), coverKind === 'html' ? coverSection : '', backKind === 'html' ? backSection : ''].filter(Boolean).join(''))].join('');
   const key = createHash('sha256').update(text).digest('hex').slice(0, 16);
   const textPath = path.join(tempDir, `chars-${key}.txt`);
   fs.writeFileSync(textPath, text, 'utf8');
@@ -468,13 +492,13 @@ function fontFaces() {
 const fontCss = fontFaces();
 
 // ---------- 排版循环 ----------
-const editionSuffix = reading ? '_阅读版' : '';
+const editionSuffix = reading ? L.readingSuffix : '';
 const baseName = sample ? `样张_${themeName}${editionSuffix}` : String(build.output_name || title).replace(/[\\/:*?"<>|]/g, '_') + editionSuffix;
 const htmlPath = path.join(outDir, `${baseName}.html`);
 const pdfPath = path.join(outDir, `${baseName}.pdf`);
 const draftPath = path.join(tempDir, `layout${sample ? '_sample_' + themeName : ''}${editionSuffix}.pdf`);
 const sectionsPath = path.join(tempDir, `sections_${sample ? 'sample_' + themeName : ''}${editionSuffix}.json`);
-fs.writeFileSync(sectionsPath, JSON.stringify([{ id: 'book-toc', title: '目录', shortTitle: '目录' }, ...chapters.map(({ id, title, shortTitle }) => ({ id, title, shortTitle }))]));
+fs.writeFileSync(sectionsPath, JSON.stringify([{ id: 'book-toc', title: L.contents, shortTitle: L.contents }, ...chapters.map(({ id, title, shortTitle }) => ({ id, title, shortTitle }))]));
 
 const executablePath = findBrowser();
 if (!executablePath) fail('找不到 Chrome 或 Edge，请设置 BROWSER_PATH。');
@@ -510,13 +534,13 @@ try {
   const subEntries = (c, html) => [
     ...(structure.feature ? [...html.matchAll(/<h2 id="feature-[^"]+">([\s\S]*?)<\/h2>/g)].map(m => ({ kicker: structure.feature,
       title: bare(m[1].replace(/<a class="note-ref"[\s\S]*?<\/a>/g, '').replace(/\u2060/g, '')).replace(new RegExp(`^${escapeRegExp(structure.feature)}[：:]?\\s*`), '').trim() })) : []),
-    ...(html.includes(`id="note-${c.id}-1"`) ? [{ title: '注释', notes: `ref-${c.id}-1` }] : []),
+    ...(html.includes(`id="note-${c.id}-1"`) ? [{ title: L.notes, notes: `ref-${c.id}-1` }] : []),
   ];
-  const outline = [{ title: '封面', page: 1 }, { title: '目录', page: pageMap['book-toc'] }, ...chapters.map((c, i) => ({ title: c.title, page: pageMap[c.id], children: subEntries(c, renderedChapters[i]) })), ...(backKind === 'none' ? [] : [{ title: '封底', page: -1 }])];
+  const outline = [{ title: L.cover, page: 1 }, { title: L.contents, page: pageMap['book-toc'] }, ...chapters.map((c, i) => ({ title: c.title, page: pageMap[c.id], children: subEntries(c, renderedChapters[i]) })), ...(backKind === 'none' ? [] : [{ title: L.back, page: -1 }])];
   const configPath = path.join(tempDir, `finalize${sample ? '_sample_' + themeName : ''}${editionSuffix}.json`);
   fs.writeFileSync(configPath, JSON.stringify({
     outline,
-    metadata: { '/Title': reading ? `${title}（阅读版）` : title, '/Author': project.author_zh || project.author_source || '', '/Subject': reading ? '中文译本（阅读版）' : '中文译本', '/Creator': 'book-translation skill' },
+    metadata: { '/Title': reading ? L.readingTitle(title) : title, '/Author': target.author || project.author_source || '', '/Subject': reading ? L.subjectReading : L.subject, '/Creator': 'book-translation skill' },
     expectBlocks,
     hasBackCover: backKind !== 'none',
   }));
@@ -556,7 +580,7 @@ try {
     chapters: chapters.length, noteRefs: dom.noteRefs, endnotes: dom.endnotes, pendingMarkers: reading ? 0 : pendingTotal,
     markdownResidue, readingExcluded, paginationPasses: passes, cover: coverKind, backCover: backKind, environment: { ...environment, browser: executablePath }, citationAudit: audit, removedTitleEchoes: removedEchoes,
     pageMap, chapterHashes: Object.fromEntries(chapters.map(c => [c.file, c.sha256])),
-    pdf: path.basename(pdfPath), html: path.basename(htmlPath), mergedMarkdown: 'zh_merged/book_zh.md', builtAt: new Date().toISOString(),
+    pdf: path.basename(pdfPath), html: path.basename(htmlPath), mergedMarkdown: english ? null : 'zh_merged/book_zh.md', builtAt: new Date().toISOString(),
     visualInspection: '脚本不做目视检查，见 references/assembly.md',
   };
   fs.writeFileSync(path.join(outDir, `${sample ? 'tmp/validation_样张' : 'validation'}${editionSuffix}.json`), JSON.stringify(validation, null, 2) + '\n');
