@@ -1,0 +1,34 @@
+/* 仿原书：按韩文原版的结构。章名独占一整页，讨论题、“深入了解”目录各占一页灰底，段首缩进，页脚外侧写章名和页码。
+   running: footer
+   opener: page
+   discussion: page
+   feature-index: page */
+:root{--ink:#26302d;--text:#242a28;--muted:#5d6764;--accent:#d9472a;--line:#aab1ae;--plate:#d8dbd8;--plate-dark:#c3c9c5}
+.chapter-body p{margin:0;text-indent:2em}
+.chapter-body li p,.chapter-body td p{text-indent:0}
+.chapter-opener{margin:0;padding:34mm 16mm 0;text-align:center;background:var(--plate-dark);display:flex;flex-direction:column;align-items:center}
+.chapter-number{font:900 17pt/1.3 var(--sans);color:var(--ink);letter-spacing:.06em;margin:0}
+.opener-rule{order:1;width:4.5mm;height:.9mm;background:var(--ink);margin:9mm 0}
+.chapter-opener h1{order:2;font-size:25pt;font-weight:900;line-height:1.5;color:var(--ink)}
+.opener-art{order:3;margin:auto 0 20mm;width:100%}
+.opener-art img{display:block;margin:0 auto;width:100%;mix-blend-mode:multiply}
+.frontmatter .chapter-opener{display:block;background:none;padding:10mm 0 0;margin-bottom:9mm;text-align:left}
+.frontmatter .opener-rule{margin:6mm 0 0}
+.plate{background:var(--plate);padding:46mm 19mm 0}
+.plate h3{display:inline-block;font-size:14pt;font-weight:800;margin:0 0 6mm;padding:0 1mm 2.5mm;border-bottom:.25mm solid var(--ink)}
+.plate ul{padding-left:1.3em;margin:0;line-height:1.8}
+.plate li{margin-bottom:3mm}
+.feature-index h3{display:block}
+.feature-index li a{text-decoration:none!important}
+.chapter-body h2{font-size:14pt;font-weight:600;margin:9mm 0 5mm}
+.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:6mm 0 6mm 4mm;padding:0;font-size:9.4pt}
+.chapter-body blockquote.quote-lines > p{display:block;border:none;padding:0;text-indent:0}
+.chapter-body .quote-gap{height:.6em;border:none;margin:0}
+.feature{break-before:page}
+.feature > h2{font-size:16pt;font-weight:600;padding-top:14mm;margin:0 0 14mm}
+.feature-kicker{display:none}
+.source{font:400 8pt/1.6 var(--sans);text-align:right!important;text-indent:0!important;margin-top:1.5mm!important}
+.chapter-body p.figure{text-indent:0;margin:5mm 0 1.6mm}
+.chapter-body p.caption{text-align:left;font:500 7.8pt/1.6 var(--sans);color:var(--text);margin:0 0 6mm;max-width:100%}
+.endnotes h2{font-weight:800}
+.toc-page h1{font-weight:900}

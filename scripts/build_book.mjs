@@ -3,6 +3,8 @@
 // 用法：node build_book.mjs <项目目录>           出两份 PDF：带注释的完整版和无注释阅读版
 //       node build_book.mjs <项目目录> --full    只出完整版（调版面时省时间）
 //       node build_book.mjs <项目目录> --reading 只出阅读版
+//       加 --theme <名字> 换样式（assets/themes/*.css，或项目的 themes/*.css；default 是原来的版式）。定下来后写进 project.json 的 build.theme
+//       加 --sample 04,06 只排这几章出样张（build/样张_*.pdf），几秒一份，挑样式用
 // 环境变量：BROWSER_PATH、PYTHON、NODE_PATH、CODEX_RUNTIME_DIR、BOOK_FONT_DIR、BOOK_NO_FONT_SUBSET。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -16,13 +18,17 @@ const skillDir = path.resolve(scriptDir, '..');
 const args = process.argv.slice(2);
 const fullOnly = args.includes('--full');
 const reading = args.includes('--reading') && !fullOnly;
+const option = name => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1] || fail(`${name} 后面要写值`); };
+const themeArg = option('--theme');
+const sample = option('--sample')?.split(',').map(s => s.trim()).filter(Boolean) || null;
+const passThrough = [...(themeArg ? ['--theme', themeArg] : []), ...(sample ? ['--sample', sample.join(',')] : [])];
 const projectArg = args.find(a => !a.startsWith('--'));
-if (!projectArg) fail('用法：node build_book.mjs <项目目录> [--full | --reading]');
+if (!projectArg) fail('用法：node build_book.mjs <项目目录> [--full | --reading] [--theme 名字] [--sample 章前缀,章前缀]');
 const root = path.resolve(projectArg);
 if (!reading && !fullOnly) {
   // 默认交付两份 PDF，各跑一遍，任何一份失败都算失败。
   const results = ['--full', '--reading'].map(flag =>
-    spawnSync(process.execPath, [process.argv[1], root, flag], { stdio: 'inherit' }).status);
+    spawnSync(process.execPath, [process.argv[1], root, flag, ...passThrough], { stdio: 'inherit' }).status);
   if (results.some(code => code !== 0)) {
     console.error(`有版本没有通过：完整版退出码 ${results[0]}，阅读版退出码 ${results[1]}`);
     process.exit(1);
@@ -34,6 +40,18 @@ const projectPath = path.join(root, 'project.json');
 if (!fs.existsSync(projectPath)) fail(`找不到 ${projectPath}`);
 const project = JSON.parse(fs.readFileSync(projectPath, 'utf8').replace(/^﻿/, ''));
 const build = project.build || {};
+// ---------- 样式 ----------
+// 样式文件开头的注释里写 running / opener / discussion / feature-index 四个开关，见 references/assembly.md。没选样式时，版式和标记与以前完全一样。
+const themeName = themeArg || build.theme || 'default';
+let theme = null;
+if (themeName !== 'default') {
+  const file = [path.join(root, 'themes', `${themeName}.css`), path.join(skillDir, 'assets/themes', `${themeName}.css`)].find(p => fs.existsSync(p));
+  if (!file) fail(`没有样式 ${themeName}。现有：default、${fs.readdirSync(path.join(skillDir, 'assets/themes')).map(n => n.replace(/\.css$/, '')).join('、')}`);
+  const css = fs.readFileSync(file, 'utf8');
+  const flag = name => css.match(new RegExp(`^\\s*(?:/\\*\\s*)?${name}:\\s*([\\w-]+)`, 'm'))?.[1];
+  theme = { name: themeName, css, running: flag('running'), openerPage: flag('opener') === 'page', discussionPage: flag('discussion') === 'page', featureIndex: flag('feature-index') === 'page' };
+}
+const structure = build.structure || {}; // {"discussion": "一起讨论", "feature": "深入了解", "source": "资料来源"}
 const home = process.env.USERPROFILE || process.env.HOME || '';
 const codexRuntime = process.env.CODEX_RUNTIME_DIR || path.join(home, '.cache/codex-runtimes/codex-primary-runtime/dependencies');
 const require = createRequire(import.meta.url);
@@ -110,7 +128,8 @@ const removedEchoes = [];
 const chapterFiles = fs.readdirSync(zhDir).filter(n => n.endsWith('.md')).sort();
 if (!chapterFiles.length) fail(`${zhDir} 里没有章节`);
 // 全书中文 MD 随成品保留。合并文件有人工修改还没写回时，merge 会拒绝，这里就停下，免得用旧稿出书。
-const mergeRun = spawnSync(python[0], [...python.slice(1), path.join(scriptDir, 'booktool.py'), 'merge', root],
+// 出样张时不合并：几种样式常常同时跑，会抢着写合并文件
+const mergeRun = sample ? { status: 0 } : spawnSync(python[0], [...python.slice(1), path.join(scriptDir, 'booktool.py'), 'merge', root],
   { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
 if (mergeRun.status !== 0) fail(`${mergeRun.stdout}${mergeRun.stderr}`);
 const titleKey = s => s.replace(/^#{1,6}\s*/, '').replace(/^第\s*[\d一二三四五六七八九十百]+\s*章\s*/, '').replace(/^\d+\s*[.、．]\s*/, '').replace(/\s+/g, '').trim();
@@ -164,6 +183,11 @@ if (reading) {
   if (!chapters.length) throw new Error('阅读版没有剩下任何章节，检查 build.reading_exclude');
 }
 
+if (sample) {
+  for (let i = chapters.length - 1; i >= 0; i--) if (!sample.some(x => chapters[i].file.startsWith(x))) chapters.splice(i, 1);
+  if (!chapters.length) fail(`--sample 没有对上任何章节：${sample.join('、')}`);
+}
+
 // ---------- 渲染章节 ----------
 const expectBlocks = [];
 const noteCrossRefs = [];
@@ -175,6 +199,57 @@ function md(src, file, part, inline = false) {
   const parse = inline ? marked.parseInline : marked.parse;
   residueSources.push({ file, part, html: parse(src, { walkTokens: markLiteral }) });
   return parse(src);
+}
+// 注释双向链接：正文注号跳到注释，注释条首的序号跳回正文注号所在处。
+const backNumber = (id, n) => `<a class="note-num" href="#ref-${id}-${n}" title="回到正文">${n}.</a>`;
+// 注释里“详见第5章”“参见本书第3章”这类互见，链到那一章
+const chapterByNumber = new Map(chapters.filter(c => c.number).map(c => [c.number.slice(1, -1), c.id]));
+const linkChapters = html => html.replace(/——(译者注|校注|编者注|原注)(?=[。]?\s*(?:<|$))/g, '<span class="note-by">——$1</span>').replace(/((?:详见|参见|参看|另见|见)(?:本书)?)第\s*(\d+|[一二三四五六七八九十]+)\s*章/g,
+  (m, lead, n) => chapterByNumber.has(n) ? `${lead}<a class="xref" href="#${chapterByNumber.get(n)}">第${n}章</a>` : m);
+// 正文里“►深入了解：某文”的互见，链到同一章里那篇短文
+const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const bare = html => html.replace(/<a class="note-ref"[\s\S]*?<\/a>/g, '').replace(/<[^>]+>/g, '').replace(/\u2060/g, '').trim();
+const unlinkedFeatures = [];
+function linkFeatures(body, c) {
+  if (!structure.feature) return body;
+  const ids = new Map();
+  body = body.replace(/<h2>([\s\S]*?)<\/h2>/g, (m, inner) => {
+    if (!bare(inner).startsWith(structure.feature)) return m;
+    const id = `feature-${c.id}-${ids.size + 1}`;
+    ids.set(bare(inner), id);
+    return `<h2 id="${id}">${inner}</h2>`;
+  });
+  return body.replace(/►\s*([^<）)]+)/g, (m, name) => {
+    // 原书的互见常用简称（“全泰壹”指《全泰壹，韩国工人永远的明灯》），只对上一篇开头时也算
+    const starts = [...ids.keys()].filter(k => k.startsWith(name.trim()));
+    const id = ids.get(name.trim()) || (starts.length === 1 ? ids.get(starts[0]) : null);
+    if (!id) unlinkedFeatures.push(`${c.file}：${name.trim()}`);
+    return id ? `<a class="xref" href="#${id}">►${name}</a>` : m;
+  });
+}
+// 选了样式时给正文加上结构标记：章首插图、图和图注、讨论题、附录短文、资料来源
+function applyStructure(body, c) {
+  let art = '';
+  if (c.kind === 'chapter') body = body.replace(/^\s*<p>(<img [^>]*>)<\/p>/, (m, img) => { art = `<div class="opener-art">${img}</div>`; return ''; });
+  body = body.replace(/<p>(<img [^>]*>)<\/p>(\s*)<p>(?!<img)/g, '<p class="figure">$1</p>$2<p class="caption">');
+  if (structure.source) body = body.replace(new RegExp(`<p>(?=${escapeRegExp(structure.source)}[：:])`, 'g'), '<p class="source">');
+  if (structure.discussion) body = body.replace(new RegExp(`(<h[23]>${escapeRegExp(structure.discussion)}</h[23]>)\\s*((?:<ul>[\\s\\S]*?</ul>\\s*)+)`),
+    (m, h, lists) => `<section class="discussion${theme.discussionPage ? ' plate' : ''}">${h}<ul>${lists.replace(/<\/?ul>/g, '')}</ul></section>`);
+  if (structure.feature) {
+    const parts = body.split(/(?=<h2 id="feature-)/);
+    const kicker = new RegExp(`(<h2[^>]*>)${escapeRegExp(structure.feature)}[：:]\\s*`);
+    const features = parts.slice(1).map(p => `<section class="feature">${p.replace(kicker, `$1<span class="feature-kicker">${escapeHtml(structure.feature)}</span>`)}</section>`);
+    const items = parts.slice(1).map(p => p.match(/<h2 id="([^"]+)">([\s\S]*?)<\/h2>/)).map(m => `<li><a href="#${m[1]}">${escapeHtml(bare(m[2]).replace(new RegExp(`^${escapeRegExp(structure.feature)}[：:]\\s*`), ''))}</a></li>`);
+    const index = theme.featureIndex && items.length ? `<section class="plate feature-index"><h3>${escapeHtml(structure.feature)}</h3><ul>${items.join('')}</ul></section>` : '';
+    body = parts[0] + index + features.join('');
+  }
+  return { body, art };
+}
+// 长标题先在冒号、引号处断行，没有的在“的”字后断，免得剩一个字单独成行
+const titlePhrases = s => s.split(/[：“]/.test(s) ? /(?<=：)|(?=“)/ : /(?<=^.{3,11}的)(?=.{4,}$)/).map(p => `<span class="phrase">${escapeHtml(p).replace(/[一二三四五六七八九十]+月(?:至[一二三四五六七八九十]+月)?/g, '<span class="note-by">$&</span>')}</span>`).join('');
+function themedOpener(c, text, art) {
+  const big = c.number ? `<span class="opener-big" aria-hidden="true" data-n="${escapeHtml(c.number.slice(1, -1))}"></span>` : '';
+  return `<header class="chapter-opener${theme.openerPage && c.number ? ' opener-page' : ''}">${theme.name === 'yuanban' ? text : `<div class="opener-block">${big}${text}</div>`}${art}</header>`;
 }
 function renderChapter(c) {
   const parts = c.body.split(NOTES_HEADING);
@@ -199,13 +274,13 @@ function renderChapter(c) {
       kept.push(text);
       return `⁠<a class="note-ref" id="ref-${c.id}-${kept.length}" href="#note-${c.id}-${kept.length}">[${kept.length}]</a>`;
     }).replaceAll(PENDING, '');
-    if (kept.length) notesHtml = `<section class="endnotes" aria-label="注释"><h2>注释</h2><ol>${kept.map((t, i) => `<li id="note-${c.id}-${i + 1}">${md(t, c.file, '注释', true)}</li>`).join('')}</ol></section>`;
+    if (kept.length) notesHtml = `<section class="endnotes" aria-label="注释"><h2>注释</h2><ol>${kept.map((t, i) => `<li id="note-${c.id}-${i + 1}">${backNumber(c.id, i + 1)}${linkChapters(md(t, c.file, '注释', true))}</li>`).join('')}</ol></section>`;
     for (const m of prose.matchAll(/[见参]注\s*\d+|注释\s*\d+|第\s*\d+\s*条注|译者说明|校注/g)) noteCrossRefs.push(`${c.file}：${m[0]}`);
   } else {
     prose = prose.replace(NOTE_REF, (match, a, b) => `\u2060<a class="note-ref" id="ref-${c.id}-${a || b}" href="#note-${c.id}-${a || b}">[${a || b}]</a>`);
     if (parts.length === 2) {
       let i = 0;
-      const notes = md(parts[1], c.file, '注释').replace(/<li>/g, () => `<li id="note-${c.id}-${++i}">`)
+      const notes = linkChapters(md(parts[1], c.file, '注释')).replace(/<li>(<p>)?/g, (m, p = '') => `<li id="note-${c.id}-${++i}">${p}${backNumber(c.id, i)}`)
         .replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
       notesHtml = `<section class="endnotes" aria-label="注释与引用"><h2>注释与引用</h2>${notes}</section>`;
     }
@@ -230,7 +305,11 @@ function renderChapter(c) {
   // 抽样记下正文段，供 PDF 回读比对
   const plain = [...body.matchAll(/<p>(.*?)<\/p>/gs)].map(m => m[1].replace(/<[^>]+>/g, '').replace(/\u2060/g, '').replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'")).filter(t => t.length >= 6);
   for (const t of new Set([plain[0], plain[Math.floor(plain.length / 2)], plain[plain.length - 1]])) if (t) expectBlocks.push(t.slice(0, 30));
-  const opener = `<header class="chapter-opener">${c.number ? `<span class="chapter-number">${escapeHtml(c.number)}</span>` : ''}<h1 id="title-${c.id}"><span class="chapter-title">${escapeHtml(c.shortTitle)}</span></h1><div class="opener-rule"></div></header>`;
+  const openerText = `${c.number ? `<span class="chapter-number">${escapeHtml(c.number)}</span>` : ''}<h1 id="title-${c.id}"><span class="chapter-title">${theme ? titlePhrases(c.shortTitle) : escapeHtml(c.shortTitle)}</span></h1><div class="opener-rule"></div>`;
+  body = linkFeatures(body, c);
+  let art = '';
+  if (theme) ({ body, art } = applyStructure(body, c));
+  const opener = theme ? themedOpener(c, openerText, art) : `<header class="chapter-opener">${c.number ? `<span class="chapter-number">${escapeHtml(c.number)}</span>` : ''}<h1 id="title-${c.id}"><span class="chapter-title">${escapeHtml(c.shortTitle)}</span></h1><div class="opener-rule"></div></header>`;
   return `<section id="${c.id}" class="book-section ${c.kind}">${opener}<div class="chapter-body">${body}</div>${notesHtml}</section>`;
 }
 const renderedChapters = chapters.map(renderChapter);
@@ -306,6 +385,11 @@ const editionSection = `<section class="edition-page" id="edition"><h1>${escapeH
 <p class="edition-meta">${escapeHtml(project.title_source || '')}${project.author_source ? ' · ' + escapeHtml(project.author_source) : ''}</p>
 <p>${escapeHtml(build.edition_note || '')}</p>${pendingTotal ? `<p>${escapeHtml(defaultNote)}</p>` : ''}<p>原书版权归原作者及权利方所有。</p></section>`;
 
+// 注释的链接样式放在 book.css 前面：项目里旧的 book.css 不用改也能用，想改样式照常覆盖
+const NOTE_CSS = `.endnotes li{list-style:none}.note-num{display:inline-block;min-width:6mm;margin-left:-6mm;font-family:var(--sans,sans-serif);font-size:.9em;font-weight:600;color:var(--accent,#b44230)}
+.note-by{white-space:nowrap}.reading-note{margin-top:5mm;font-size:8.6pt;color:var(--muted,#666)}
+.xref{text-decoration:underline;text-decoration-thickness:.4px;text-underline-offset:2px}
+@media screen{.note-ref{padding:.7em .3em;margin:0 -.3em}.note-ref:target{background:#f5dcc4;border-radius:3px}.note-ref,.endnotes li{scroll-margin-top:35vh}}`;
 function makeHtml(pageMap) {
   const toc = chapters.map(c => `<li><a href="#${c.id}"><span class="toc-title">${c.number ? `<span class="toc-number">${escapeHtml(c.number)}</span>` : ''}${escapeHtml(c.shortTitle)}</span><span class="toc-pg">${pageMap?.[c.id] ?? ''}</span></a></li>`).join('');
   const css = fs.existsSync(path.join(root, 'book.css')) ? fs.readFileSync(path.join(root, 'book.css'), 'utf8') : fs.readFileSync(path.join(skillDir, 'assets/book.css'), 'utf8');
@@ -315,7 +399,22 @@ function makeHtml(pageMap) {
 @page cover{size:${w}mm ${h}mm;margin:0;@top-center{content:''}@bottom-center{content:''}}
 @page front{@top-center{content:''}@bottom-center{content:''}}
 .cover-page{width:${w}mm;height:${h}mm}`;
-  return `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${css}\n${pageCss}</style></head><body><main id="book">
+  // 样式的页面规则：每章一个命名页，书眉或页脚写本章章名；整页的章首和灰底页不留页边
+  const quote = s => s.replace(/['\\]/g, '\\$&');
+  const runningStyle = 'font-family:var(--sans,sans-serif);font-size:7.2pt;color:#666;white-space:pre';
+  const themeCss = !theme ? '' : theme.css + `
+@page plate{size:${w}mm ${h}mm;margin:0;@top-center{content:''}@bottom-center{content:''}}
+.chapter-opener.opener-page,.plate{page:plate;width:${w}mm;height:${h}mm;break-after:page;overflow:hidden}
+.phrase{display:inline-block;max-width:100%}.chapter-opener h1,.feature>h2,.opener-title{text-wrap:balance}
+.opener-big::before{content:attr(data-n)}
+@media screen{.chapter-opener.opener-page,.plate{width:auto;height:auto;min-height:0;padding-bottom:40px;margin-bottom:28px}}
+` + (theme.running ? chapters.map(c => {
+    const name = quote(c.number ? `${c.number}　${c.shortTitle}` : c.shortTitle), at = theme.running === 'footer' ? 'bottom' : 'top', off = "@top-center{content:''}@bottom-center{content:''}";
+    return theme.running === 'footer'
+      ? `#${c.id}{page:${c.id}}@page ${c.id}:left{${off}@bottom-left{content:counter(page) '　　${head}';${runningStyle}}}@page ${c.id}:right{${off}@bottom-right{content:'${name}　　' counter(page);${runningStyle}}}`
+      : `#${c.id}{page:${c.id}}@page ${c.id}:left{@top-center{content:''}@top-left{content:'${head}';${runningStyle}}}@page ${c.id}:right{@top-center{content:''}@top-right{content:'${name}';${runningStyle}}}`;
+  }).join('\n') : '');
+  return `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}</style></head><body><main id="book">
 ${coverSection}${reading ? '' : editionSection}
 <section class="toc-page" id="book-toc"><h1>目录</h1><ol>${toc}</ol>${reading && build.reading_note ? `<p class="reading-note">${escapeHtml(build.reading_note)}</p>` : ''}</section>
 ${renderedChapters.join('\n')}
@@ -339,7 +438,7 @@ function fontFaces() {
     ['BookSans', findFont(['NotoSansSC-VF.ttf', 'NotoSansSC[wght].ttf', 'NotoSansSC-Regular.ttf']), '100 900']];
   if (sources.some(s => !s[1])) { fontNote.reason = '找不到 Noto Serif SC / Noto Sans SC'; return ''; }
   const text = [...new Set([project.title_zh, project.subtitle_zh, project.author_zh, project.title_source, project.author_source, build.edition_note, build.running_head, defaultNote,
-    '封面目录原书版权归原作者及权利方所有注释与引用第章阅读版', ...chapters.map(c => c.title + c.body), coverKind === 'html' ? coverSection : '', backKind === 'html' ? backSection : ''].filter(Boolean).join(''))].join('');
+    '封面目录原书版权归原作者及权利方所有注释与引用第章阅读版0123456789.', ...chapters.map(c => c.title + c.body), coverKind === 'html' ? coverSection : '', backKind === 'html' ? backSection : ''].filter(Boolean).join(''))].join('');
   const key = createHash('sha256').update(text).digest('hex').slice(0, 16);
   const textPath = path.join(tempDir, `chars-${key}.txt`);
   fs.writeFileSync(textPath, text, 'utf8');
@@ -361,11 +460,11 @@ const fontCss = fontFaces();
 
 // ---------- 排版循环 ----------
 const editionSuffix = reading ? '_阅读版' : '';
-const baseName = String(build.output_name || title).replace(/[\\/:*?"<>|]/g, '_') + editionSuffix;
+const baseName = sample ? `样张_${themeName}${editionSuffix}` : String(build.output_name || title).replace(/[\\/:*?"<>|]/g, '_') + editionSuffix;
 const htmlPath = path.join(outDir, `${baseName}.html`);
 const pdfPath = path.join(outDir, `${baseName}.pdf`);
-const draftPath = path.join(tempDir, `layout${editionSuffix}.pdf`);
-const sectionsPath = path.join(tempDir, 'sections.json');
+const draftPath = path.join(tempDir, `layout${sample ? '_sample_' + themeName : ''}${editionSuffix}.pdf`);
+const sectionsPath = path.join(tempDir, `sections_${sample ? 'sample_' + themeName : ''}${editionSuffix}.json`);
 fs.writeFileSync(sectionsPath, JSON.stringify([{ id: 'book-toc', title: '目录', shortTitle: '目录' }, ...chapters.map(({ id, title, shortTitle }) => ({ id, title, shortTitle }))]));
 
 const executablePath = findBrowser();
@@ -399,7 +498,7 @@ try {
   }
   if (!stable) throw new Error('目录页码四轮内没有稳定。');
   const outline = [{ title: '封面', page: 1 }, { title: '目录', page: pageMap['book-toc'] }, ...chapters.map(c => ({ title: c.title, page: pageMap[c.id] })), ...(backKind === 'none' ? [] : [{ title: '封底', page: -1 }])];
-  const configPath = path.join(tempDir, 'finalize.json');
+  const configPath = path.join(tempDir, `finalize${sample ? '_sample_' + themeName : ''}${editionSuffix}.json`);
   fs.writeFileSync(configPath, JSON.stringify({
     outline,
     metadata: { '/Title': title, '/Author': project.author_zh || project.author_source || '', '/Subject': reading ? '中文译本（阅读版）' : '中文译本', '/Creator': 'book-translation skill' },
@@ -413,7 +512,9 @@ try {
   if (report.blankPages.length) problems.push(`空白页：${report.blankPages.join(', ')}`);
   if (report.sampleBlocksMissingFromPdf.length) problems.push(`抽样段落未在 PDF 中找到 ${report.sampleBlocksMissingFromPdf.length} 处`);
   if (!reading && dom.noteRefs !== dom.endnotes) problems.push(`注号 ${dom.noteRefs} 个，注释 ${dom.endnotes} 条`);
-  if (!reading && dom.pendingMarkers !== pendingTotal) problems.push('HTML 中的待核标记数量不对');
+  if (report.noteLinkProblems.length) problems.push(`注释来回跳转有 ${report.noteLinkProblems.length} 处不对：${report.noteLinkProblems.slice(0, 5).join('；')}`);
+  if (report.noteLinksChecked !== dom.noteRefs) problems.push(`正文注号 ${dom.noteRefs} 个，PDF 里能来回跳的只有 ${report.noteLinksChecked} 个`);
+  if (!reading && !sample && dom.pendingMarkers !== pendingTotal) problems.push('HTML 中的待核标记数量不对');
   if (reading && report.pendingMarkersInPdf) problems.push('阅读版里还有待核标记');
   if (reading && dom.noteRefs !== dom.endnotes) problems.push(`阅读版注号 ${dom.noteRefs} 个，注释 ${dom.endnotes} 条`);
   if (reading && dom.residualRefs !== dom.noteRefs) problems.push(`阅读版正文还有 ${dom.residualRefs - dom.noteRefs} 处多余的注号`);
@@ -426,20 +527,21 @@ try {
   const warnings = [];
   const otherResidue = markdownResidue.filter(r => r.severity === 'warning');
   if (otherResidue.length) warnings.push(`正文或注释里有 ${otherResidue.length} 处疑似没渲染的 Markdown 符号（__、反引号、](、行首 #），确实要印的写成转义（\\_ \\\` \\#）`, ...residueLines(otherResidue));
+  if (unlinkedFeatures.length) warnings.push(`► 后面的篇名和本章标题对不上，没加链接：${unlinkedFeatures.join('；')}`);
   if (backKind === 'none') warnings.push('没有封底（cover/back.html 或 cover/back.png）');
   if (noteCrossRefs.length) warnings.push(`阅读版去掉了注释和译者说明，这些地方还在提到它们，请改写：${noteCrossRefs.slice(0, 10).join('；')}`);
   if (audit?.statuses?.not_reviewed) warnings.push(`台账还有 ${audit.statuses.not_reviewed} 条引文没有核查`);
   if (!fontNote.embedded) warnings.push(`未嵌入字体子集（${fontNote.reason}）：HTML 依赖本机字体`);
   if (report.radicalCharsInPdfText) warnings.push(`PDF 文字层有 ${report.radicalCharsInPdfText} 个部首码位，复制和搜索可能对不上。装 fonttools 和 Noto SC 字体后重建可解决`);
   const validation = {
-    status: problems.length ? 'failed' : 'passed', problems, warnings, fontSubset: fontNote, edition: reading ? 'reading' : 'full', ...report,
+    status: problems.length ? 'failed' : 'passed', problems, warnings, fontSubset: fontNote, edition: reading ? 'reading' : 'full', theme: themeName, ...report,
     chapters: chapters.length, noteRefs: dom.noteRefs, endnotes: dom.endnotes, pendingMarkers: reading ? 0 : pendingTotal,
     markdownResidue, readingExcluded, paginationPasses: passes, cover: coverKind, backCover: backKind, environment: { ...environment, browser: executablePath }, citationAudit: audit, removedTitleEchoes: removedEchoes,
     pageMap, chapterHashes: Object.fromEntries(chapters.map(c => [c.file, c.sha256])),
     pdf: path.basename(pdfPath), html: path.basename(htmlPath), mergedMarkdown: 'zh_merged/book_zh.md', builtAt: new Date().toISOString(),
     visualInspection: '脚本不做目视检查，见 references/assembly.md',
   };
-  fs.writeFileSync(path.join(outDir, `validation${editionSuffix}.json`), JSON.stringify(validation, null, 2) + '\n');
+  fs.writeFileSync(path.join(outDir, `${sample ? 'tmp/validation_样张' : 'validation'}${editionSuffix}.json`), JSON.stringify(validation, null, 2) + '\n');
   console.log(JSON.stringify({ status: validation.status, problems, warnings, pdf: pdfPath, html: htmlPath, mergedMarkdown: path.join(root, 'zh_merged/book_zh.md'), pages: report.pages, chapters: chapters.length, bookmarks: report.bookmarks, noteRefs: dom.noteRefs, pendingMarkers: validation.pendingMarkers, cover: coverKind }, null, 2));
   if (problems.length) exitCode = 1;
 } finally {

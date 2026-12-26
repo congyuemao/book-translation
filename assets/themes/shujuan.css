@@ -1,0 +1,34 @@
+/* 书卷：素雅的传统书。段首缩进、楷体引文、宋体标题居中，讨论题加细框。
+   running: header */
+:root{--ink:#22201c;--text:#24221f;--muted:#6f675c;--accent:#8c2f23;--line:#cbbfae;--kai:'KaiTi','STKaiti','Kaiti SC','AR PL UKai CN',serif}
+html{line-height:1.86}
+.chapter-body p{margin:0;text-indent:2em}
+.chapter-body li p,.chapter-body td p{text-indent:0}
+h1,h2,h3{font-family:var(--serif)}
+.chapter-opener{page:auto;text-align:center;padding-top:7mm;margin-bottom:7mm;break-after:auto}
+.chapter-number{font:600 11pt/1.4 var(--serif);color:var(--accent);letter-spacing:.3em;margin-bottom:3mm}
+.chapter-opener h1{font-size:21pt;font-weight:800;line-height:1.5}
+.opener-rule{width:24mm;height:0;border-top:.25mm solid var(--accent);border-bottom:.25mm solid var(--accent);padding-top:.7mm;background:none;margin:4.5mm auto 0}
+.opener-big{display:none}
+.opener-art{margin:5mm auto 0;width:66%}
+.opener-art img{display:block;width:100%;mix-blend-mode:multiply}
+.discussion{border:.25mm solid var(--line);outline:.25mm solid var(--line);outline-offset:.8mm;padding:4mm 7mm 3mm;margin:0 0 9mm;break-inside:avoid}
+.discussion h3{text-align:center;font-size:11.5pt;letter-spacing:.3em;color:var(--accent);margin:0 0 3mm}
+.discussion ul{list-style:none;padding:0;margin:0;font-family:var(--kai);font-size:11pt;line-height:1.65}
+.discussion li{margin:0 0 1.6mm;padding-left:1.5em;position:relative}
+.discussion li::before{content:'◇';color:var(--accent);position:absolute;left:0}
+.chapter-body h2{text-align:center;font-size:14pt;font-weight:750;margin:10mm 0 5mm}
+.chapter-body h3{font-size:11.5pt}
+.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:4mm 0 4mm 2em;padding:0;font-family:var(--kai);font-size:10.8pt}
+.chapter-body blockquote.quote-lines > p{display:block;border:none;padding:0;text-indent:2em}
+.chapter-body .quote-gap{display:none}
+.feature{break-before:page}
+.feature > h2{border-top:.25mm solid var(--accent);border-bottom:.25mm solid var(--accent);padding:4mm 0;margin:6mm 0 7mm;line-height:1.5}
+.feature-kicker{display:block;font:500 9.5pt/1.6 var(--kai);letter-spacing:.4em;color:var(--accent);margin-bottom:1mm}
+.source{font-family:var(--kai);font-size:9.5pt;text-align:right!important;text-indent:0!important;color:var(--muted);margin-top:3mm!important}
+.chapter-body p.figure{text-indent:0;margin:5mm 0 1.6mm}
+.chapter-body p.caption{font:400 9pt/1.6 var(--kai);text-indent:0;margin:0 auto 5mm}
+.endnotes h2{text-align:center;border-top:.25mm solid var(--accent);letter-spacing:.4em}
+.toc-page h1{text-align:center;letter-spacing:.5em;font-family:var(--serif)}
+.toc-page li a{font-family:var(--serif);font-size:9.4pt;padding:1.05mm 0}
+.toc-page li{border-bottom:.2mm dotted var(--line)}

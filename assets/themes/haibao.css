@@ -1,0 +1,38 @@
+/* 海报：章首整页，大色块、大数字、大标题，下半页留给插图；小标题带色条。
+   running: header
+   opener: page */
+:root{--ink:#1d1d1b;--text:#232322;--muted:#6a6a66;--accent:#f4512c;--line:#dcdad4}
+.chapter-body p{margin:0;text-indent:2em}
+.chapter-body li p,.chapter-body td p{text-indent:0}
+.chapter-opener{position:relative;margin:0;padding:0;background:#fff;display:flex;flex-direction:column}
+.opener-block{background:var(--accent);color:#fff;height:57%;padding:20mm 17mm 12mm;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.opener-big{position:absolute;right:9mm;top:3mm;font:900 150pt/1 var(--sans);color:#fff;opacity:.2;letter-spacing:-.05em}
+.chapter-number{font:800 13pt/1.4 var(--sans);color:#fff;letter-spacing:.12em;margin-bottom:auto}
+.chapter-opener h1{color:#fff;font-size:29pt;font-weight:900;line-height:1.32;margin-top:auto}
+.opener-rule{display:none}
+.opener-art{flex:1;display:flex;align-items:center;justify-content:center;padding:4mm 8mm}
+.opener-art img{display:block;width:100%;max-height:78mm;object-fit:contain}
+.frontmatter .chapter-opener{padding-top:10mm;margin-bottom:9mm}
+.frontmatter .opener-block{height:auto;background:none;padding:0;overflow:visible}
+.frontmatter .chapter-opener h1{color:var(--accent);margin:0}
+.discussion{background:#1d1d1b;color:#fff;padding:7mm 8mm 5mm;margin:0 0 9mm;break-inside:avoid}
+.discussion h3{color:#fff;font-size:15pt;font-weight:900;margin:0 0 4mm}
+.discussion h3::before{content:'';display:inline-block;width:3.2mm;height:3.2mm;background:var(--accent);margin-right:2.5mm}
+.discussion ul{list-style:none;margin:0;padding:0;font:500 10pt/1.75 var(--sans);counter-reset:q}
+.discussion li{counter-increment:q;padding-left:8mm;position:relative;margin-bottom:2.4mm}
+.discussion li::before{content:counter(q);position:absolute;left:0;top:-.4mm;font:900 13pt/1.4 var(--sans);color:var(--accent)}
+.chapter-body h2{font-size:16pt;font-weight:900;margin:10mm 0 4mm;padding-left:4mm;border-left:2mm solid var(--accent)}
+.chapter-body h3{font-size:12pt;font-weight:800;color:var(--accent)}
+.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:5mm 0;padding:0 0 0 6mm}
+.chapter-body blockquote.quote-lines > p{border-left:1.2mm solid var(--accent);font-family:var(--sans);font-size:9.6pt}
+.chapter-body .quote-gap{border-left:1.2mm solid var(--accent)}
+.feature{break-before:page}
+.feature > h2{background:#1d1d1b;color:#fff;border:none;padding:6mm 7mm 5.5mm;margin:0 0 7mm;font-size:17pt;line-height:1.4}
+.feature-kicker{display:table;background:var(--accent);color:#fff;font:800 9pt/1 var(--sans);letter-spacing:.12em;padding:1.4mm 2.4mm;margin-bottom:3mm}
+.feature > h2 .note-ref{color:#fff}
+.source{font:400 8.2pt/1.6 var(--sans);color:var(--muted);text-align:right!important;text-indent:0!important;margin-top:3mm!important}
+.chapter-body p.figure{text-indent:0;margin:5mm 0 1.6mm}
+.chapter-body p.caption{text-align:left;max-width:100%;margin:0 0 5mm;padding-left:3mm;border-left:1mm solid var(--accent);font-weight:500}
+.endnotes h2{font-weight:900;font-size:13pt;border-top:1.2mm solid var(--accent)}
+.toc-page h1{color:var(--accent);font-weight:900;font-size:32pt}
+.toc-page li a{font-size:9.6pt;font-weight:600;padding:1.15mm 0}
