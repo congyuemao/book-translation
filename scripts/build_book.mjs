@@ -279,7 +279,8 @@ function applyStructure(body, c) {
   return { body, art };
 }
 // 长标题先在冒号、引号处断行，没有的在“的”字后断，免得剩一个字单独成行
-const titlePhrases = s => english ? s.split(/(?<=:) /).map(p => `<span class="phrase">${escapeHtml(p)}</span>`).join(' ') : s.split(/[：“]/.test(s) ? /(?<=：)|(?=“)/ : /(?<=^.{3,11}的)(?=.{4,}$)/).map(p => `<span class="phrase">${escapeHtml(p).replace(/[一二三四五六七八九十]+月(?:至[一二三四五六七八九十]+月)?/g, '<span class="note-by">$&</span>')}</span>`).join('');
+const keepHyphens = html => html.replace(/\b[A-Za-z]+(?:-[A-Za-z]+)+\b(?![^<]*>)/g, '<span class="note-by">$&</span>'); // 西文标题里的 Park Geun-hye 不从连字符处断开
+const titlePhrases = s => english ? s.split(/(?<=:) /).map(p => `<span class="phrase">${keepHyphens(escapeHtml(p))}</span>`).join(' ') : s.split(/[：“]/.test(s) ? /(?<=：)|(?=“)/ : /(?<=^.{3,11}的)(?=.{4,}$)/).map(p => `<span class="phrase">${escapeHtml(p).replace(/[一二三四五六七八九十]+月(?:至[一二三四五六七八九十]+月)?/g, '<span class="note-by">$&</span>')}</span>`).join('');
 function themedOpener(c, text, art) {
   const big = c.number ? `<span class="opener-big" aria-hidden="true" data-n="${escapeHtml(c.n)}"></span>` : '';
   return `<header class="chapter-opener${theme.openerPage && c.number ? ' opener-page' : ''}">${theme.name === 'yuanban' ? text : `<div class="opener-block">${big}${text}</div>`}${art}</header>`;
@@ -340,6 +341,7 @@ function renderChapter(c) {
   for (const t of new Set([plain[0], plain[Math.floor(plain.length / 2)], plain[plain.length - 1]])) if (t) expectBlocks.push(t.slice(0, 30));
   const openerText = `${c.number ? `<span class="chapter-number">${escapeHtml(c.number)}</span>` : ''}<h1 id="title-${c.id}"><span class="chapter-title">${theme ? titlePhrases(c.shortTitle) : escapeHtml(c.shortTitle)}</span></h1><div class="opener-rule"></div>`;
   body = linkFeatures(body, c);
+  if (english) body = body.replace(/(<h[23][^>]*>)([\s\S]*?)(<\/h[23]>)/g, (m, a, b, z) => a + keepHyphens(b) + z);
   let art = '';
   if (theme) ({ body, art } = applyStructure(body, c));
   const opener = theme ? themedOpener(c, openerText, art) : `<header class="chapter-opener">${c.number ? `<span class="chapter-number">${escapeHtml(c.number)}</span>` : ''}<h1 id="title-${c.id}"><span class="chapter-title">${escapeHtml(c.shortTitle)}</span></h1><div class="opener-rule"></div></header>`;
@@ -571,6 +573,7 @@ try {
   const otherResidue = markdownResidue.filter(r => r.severity === 'warning');
   if (otherResidue.length) warnings.push(`正文或注释里有 ${otherResidue.length} 处疑似没渲染的 Markdown 符号（__、反引号、](、行首 #），确实要印的写成转义（\\_ \\\` \\#）`, ...residueLines(otherResidue));
   if (unlinkedFeatures.length) warnings.push(`► 后面的篇名和本章标题对不上，没加链接：${unlinkedFeatures.join('；')}`);
+  if (report.staleIndexLinks) warnings.push(`索引里有 ${report.staleIndexLinks} 个页码超出末页，是旧页码：重新算一遍索引再出书`);
   if (backKind === 'none') warnings.push('没有封底（cover/back.html 或 cover/back.png）');
   if (noteCrossRefs.length) warnings.push(`阅读版去掉了注释和译者说明，这些地方还在提到它们，请改写：${noteCrossRefs.slice(0, 10).join('；')}`);
   if (audit?.statuses?.not_reviewed) warnings.push(`台账还有 ${audit.statuses.not_reviewed} 条引文没有核查`);

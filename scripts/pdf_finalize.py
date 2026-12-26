@@ -85,18 +85,21 @@ def drop_ghost_links(writer, printed):
 
 
 def link_index_pages(writer):
-    """索引里的 ixp:123 改成跳到第 123 页的站内链接。返回个数。"""
-    count = 0
+    """索引里的 ixp:123 改成跳到第 123 页的站内链接。返回 (个数, 超出末页的个数)。
+    正文改短以后，上一次算的索引页码可能超出末页；这时先指到末页、报出来，让流程走完，好重新算索引。"""
+    count = stale = 0
     for page in writer.pages:
         for ref in page.get("/Annots") or []:
             annot = ref.get_object()
             uri = str((annot.get("/A") or {}).get("/URI", ""))
             if uri.startswith("ixp:"):
-                target = writer.pages[int(uri[4:]) - 1]
+                number = int(uri[4:])
+                stale += number > len(writer.pages)
+                target = writer.pages[min(number, len(writer.pages)) - 1]
                 del annot[NameObject("/A")]
                 annot[NameObject("/Dest")] = ArrayObject([target.indirect_reference, NameObject("/XYZ"), NullObject(), FloatObject(float(target.mediabox.top)), NullObject()])
                 count += 1
-    return count
+    return count, stale
 
 
 def link_places(reader):
@@ -246,7 +249,7 @@ def finalize(source, target, config_path):
     printed = Printed(source)
     links_dropped = drop_ghost_links(writer, printed)
     fix_note_links(writer)
-    index_links = link_index_pages(writer)
+    index_links, stale_index_links = link_index_pages(writer)
     note_pages = {name: places[0][0] for name, places in link_places(writer).items() if name.startswith("ref-")}
     starts = [e["page"] for e in config["outline"] if e["page"] > 0] + [len(reader.pages) + 1]
     lost, children = [], 0
@@ -259,8 +262,9 @@ def finalize(source, target, config_path):
             if child.get("notes"):
                 at = note_pages.get(child["notes"])
             else:
-                pattern = re.compile(r"(?<!►)" + re.escape(normalize(child["kicker"])) + r"[：:]?" + re.escape(normalize(child["title"])))
-                at = next((n for n in range(page, end) if pattern.search(printed.page(n))), None)
+                flat = lambda s: re.sub(r"[-\u2010\u2011\ufffe\u0002]", "", s)      # 西文标题在连字符处换行时，读出的文字会丢掉连字符
+                pattern = re.compile(r"(?<!►)" + re.escape(flat(normalize(child["kicker"]))) + r"[：:]?" + re.escape(flat(normalize(child["title"]))))
+                at = next((n for n in range(page, end) if pattern.search(flat(printed.page(n)))), None)
             if at is None:
                 lost.append(child["title"])
                 continue
@@ -297,7 +301,7 @@ def finalize(source, target, config_path):
     missing = [t for t in config.get("expectBlocks", []) if not present(t, joined)]
     print(json.dumps({
         "pages": len(final.pages), "bookmarks": sum(not isinstance(x, list) for x in final.outline), "childBookmarks": children, "childBookmarksLost": lost,
-        "links": links_after, "ghostLinksDropped": links_dropped, "indexLinks": index_links,
+        "links": links_after, "ghostLinksDropped": links_dropped, "indexLinks": index_links, "staleIndexLinks": stale_index_links,
         "noteLinksChecked": note_links, "noteLinkProblems": note_problems,
         "blankPages": blank, "sparsePages": sparse, "replacementCharacters": joined.count("�"),
         "pendingMarkersInPdf": joined.count("【原文待核】"), "fontResources": resources,
