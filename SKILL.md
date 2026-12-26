@@ -5,7 +5,7 @@ description: >
   引文核查（已有中译本的引用直接取中译原文，没有的回查原文再译，查不到的标【原文待核】并记台账）→ 润色去翻译腔 →
   合并全书 → 封面（生图模型汉化原封面，或模型手搓重新设计）→ 封底 → 合成带目录和书签的两份 PDF（带注释完整版和无注释纯阅读版）。支持英语和其他语言译成中文，长篇可跨多个会话接力。
   只要用户要翻译一本书、一部长篇、论文集或书的若干章，或者手上有书的 PDF、扫描件、EPUB、HTML 想做成中文版，
-  或者在做这个流程中的某一段（"整理原文 MD""做术语表/专名表/译名表""逐章翻""核引文""把译稿润色一下""把译稿合成 PDF""翻译封面""封面汉化""重新设计封面""手搓封面""做封底""无注释阅读版"），
+  或者在做这个流程中的某一段（"整理原文 MD""做术语表/专名表/译名表""逐章翻""核引文""把译稿润色一下""把译稿合成 PDF""翻译封面""封面汉化""重新设计封面""手搓封面""做封底""无注释阅读版""扫描件压小""给书里的黑白照片找彩色原片""插图标语汉化"），
   都应使用本 skill，即使用户没有说"skill"也没有说全流程。Use for "translate this book", book-length translation,
   glossary building, citation checking and typesetting a translated book. 单段文字翻译、短文润色、与书籍无关的 PDF 处理不用本 skill。
 ---
@@ -24,6 +24,7 @@ description: >
 | 3 逐章翻译 | 先试译定调，再逐章译成 MD | `zh/*.md` | [translation.md](references/translation.md) |
 | 4 引文核查 | 按台账逐条查引文，分轮推进 | `audit/citations.json`、`audit/rounds/` | [citation-audit.md](references/citation-audit.md) |
 | 5 润色 | 拆长句，去翻译腔，换中文说法，不丢信息 | `zh/*.md`、`polish/` | [polish.md](references/polish.md) |
+| 随时 图片 | 换彩色原片，插图上色，插图里的标语汉化（用户要时才做） | `zh/images/`、`audit/彩色照片来源.csv` | [images.md](references/images.md) |
 | 6 合成 | 合并全书，做封面（生图模型汉化原封面，或模型手搓重新设计），做封底，生成完整版和无注释阅读版两份 PDF 并校验 | `zh_merged/book_zh.md`、`cover/`、`build/` | [assembly.md](references/assembly.md) |
 
 用户可能只要其中一段（比如只要润色，或只要合 PDF）。这时不必从头走，读对应的说明，把缺的前置文件补到够用就行。手上是已有的译稿、没有段落锚点时，`style`、`audit-scan`、`polish-start`、`polish-check` 和合成脚本都能直接用（按空行分段）；`check` 要对照原文，需要原文和译文有相同的锚点。
@@ -86,7 +87,8 @@ python <skill>/scripts/booktool.py init 项目目录 --title "原书名" --title
 7. **中文 MD 一直保留。** 逐章的 `zh/*.md` 和合并的 `zh_merged/book_zh.md` 都是交付物，不要删除，也不要只交 PDF。PDF 和 HTML 都由它们生成，以后人工修改就改 MD，再重新合成。
 8. **改动前先有退路。** 项目目录里 `git init`，每章或每轮提交一次；没有 git 时，大改前做备份（润色阶段脚本会自动打包）。
 9. **汇报改动要说清改在哪里。** 作者正文、引文、注释，三者分开说。用户最在意的是作者原文有没有被动过；改动多时用 `diff_review.py` 出对照页。
-10. **核事实分三档。** 确认是错的就改；确认无误就留；查不到的标出来交给用户定，不要自行删掉。查不到出处不等于没有。
+10. **上网有公德心。** 只抓用得上的，慢慢来，抓过的存缓存，被限流或拒绝就停。限流时的“零结果”不等于没有，记成“没查成”。动手前读 [web.md](references/web.md)。
+11. **核事实分三档。** 确认是错的就改；确认无误就留；查不到的标出来交给用户定，不要自行删掉。查不到出处不等于没有。
 
 ## 什么时候停下来问用户
 
@@ -150,10 +152,16 @@ python <skill>/scripts/booktool.py status .
 | `cover_preview.mjs` | 封面、封底并排预览，不必整本合成 | 6 | [assembly.md](references/assembly.md) |
 | `halftone.py` | 把公有领域照片处理成半色调或多色调，给手搓封面用 | 6 | [assembly.md](references/assembly.md) |
 | `ocr_cover.py` | 扫描件转写查漏：转写稿和 OCR 文字层逐字母对齐，列出 OCR 有、转写没有的片段 | 1 | [source-md.md](references/source-md.md) |
+| `scan_shrink.py` | 压小扫描件：文字页黑白无损，照片单独存 | 0 | [source-md.md](references/source-md.md) |
+| `webget.py` | 守规矩的网页抓取：排队、间隔、robots、缓存、限流就停；别的脚本 import 它 | 2 起 | [web.md](references/web.md) |
+| `wiki_lookup.py` | 批量核对维基条目名和导言，分清“没有”和“没查成” | 2 起 | [web.md](references/web.md) |
+| `independent_review.py` | 切份交给另一个模型独立复核，汇成核实表，再批量落地 | 5 | [polish.md](references/polish.md) |
+| `photo_match.py` | 拿书里的黑白照片比对网上的彩色原片，对齐裁切，出并排核对图 | 图片 | [images.md](references/images.md) |
+| `image_text.py` | 把插图里标语、牌子上的字换成中文 | 图片 | [images.md](references/images.md) |
 | `detext.py` | 擦掉扫描图上的文字、补回底色（封面去字重排、地图等图内文字汉化） | 6 | [assembly.md](references/assembly.md) |
 | `assets/replica/` | 复刻原版式的排版器（文字框间流动、按组调行距、章末平衡、页底脚注） | 6 | [assets/replica/README.md](assets/replica/README.md) |
 
-脚本的检查抓不住译错、语气不对这类问题，它只保证不漏、不乱、不矛盾。通过检查不等于译得好，每章仍然要自己通读，分发前还要过三道独立复核（见 [polish.md](references/polish.md)）。
+脚本的检查抓不住译错、语气不对这类问题，它只保证不漏、不乱、不矛盾。通过检查不等于译得好，每章仍然要自己通读，交付前还要过三道独立复核（见 [polish.md](references/polish.md)），**哪一道没做，交付时明说**。
 
 操作上的几个坑：
 
@@ -162,6 +170,7 @@ python <skill>/scripts/booktool.py status .
 - 子代理改文件时，要求保持原有的换行符（LF）和 JSON 格式，改完用 `check`、`audit-check` 验一遍。
 - 合成要是依赖你对本 skill 脚本的修改，及时提交，免得换个分支就出不了正确的成品。
 - Git Bash 的 `sed` 替换里写 `\n` 不一定得到换行；改代码用编辑工具，或者写成脚本文件再运行。
+- 重出 PDF 不便宜。用户还在陆续提小修改时，先给预览，攒几轮一起出，并说明现在的 PDF 还是旧的。
 - 批量改译文（落实核查结果、采纳复核意见）用 `booktool.py apply-edits`，不要手写替换脚本：新文字包含旧文字时，脚本中途停下再跑会重复插入，这种错很难发现。
 - 几个子代理并行时，给每个指定自己的草稿子目录，免得互相覆盖同名脚本。后台子代理还在写文件时，提交用 `git add <路径>`，不要 `git add -A`，否则会把写到一半的文件提交进去。
 
@@ -171,6 +180,6 @@ python <skill>/scripts/booktool.py status .
 
 ## 交付时说清楚
 
-最后给用户的说明要包括：成品路径（完整版和阅读版两份 PDF、HTML，以及逐章和合并的中文 MD）；两份 PDF 各自的页数、章数（正文章和序跋分开数）；待核引文还剩多少处、都是什么情况；原文核对和目视检查的实际范围；还有哪些事需要用户本人完成（比如人工校对、文献传递）。不要只说"全部完成"。
+**先说没做的**：哪道复核没做、有没有懂原文的人审校过、哪些是暂译。再给用户的说明要包括：成品路径（完整版和阅读版两份 PDF、HTML，以及逐章和合并的中文 MD）；两份 PDF 各自的页数、章数（正文章和序跋分开数）；待核引文还剩多少处、都是什么情况；原文核对和目视检查的实际范围；还有哪些事需要用户本人完成（比如人工校对、文献传递）。不要只说"全部完成"。
 
 交付目录把成品和工作文件分开：两份 PDF、HTML、中文 MD 放在最上层；决定清单、对照页、核查记录放进 `工作记录/`；上一次的成品放进 `上一版/`。附一份 `说明.md`，写清哪几份可以直接发给别人、各自包含什么。

@@ -5,7 +5,7 @@
 抓下来的每页存成一个 txt：第一行 URL，第二行标题，后面是正文。
 
     python corpus.py crawl <语料目录> --seed URL [--seed URL ...] --allow URL前缀 [--allow ...]
-                           [--workers 3] [--delay 0.3] [--max 4000] [--restart]
+                           [--workers 1] [--delay 1.5] [--max 1500] [--restart]
         例：--seed https://www.marxists.org/chinese/marx/index.htm --allow https://www.marxists.org/chinese/marx/
     python corpus.py pdf   <语料目录> <文件.pdf> --title "《马克思恩格斯全集》第46卷（上）" [--url 来源URL]
     python corpus.py grep  <语料目录> 关键词1 [关键词2 ...] [--t 标题片段] [--url 路径片段] [--w 300] [--c 160] [--max 12]
@@ -13,7 +13,8 @@
 
 crawl：从种子页出发，只跟进同一站点、路径以 --allow 开头的 .htm/.html 链接；PDF 链接记进 pdfs.json，不下载。
         网页编码按页面声明解码，GB2312、GBK 一律按 GB18030 读。
-        默认 3 个线程同时抓、每个线程间隔 0.3 秒，别给对方服务器添负担，线程别超过 6。
+        默认单线程、每页间隔 1.5 秒：别人的文库不是我们的数据源，只抓这本书用得上的部分（--allow 收窄），线程别超过 2。
+        遵守 robots.txt；遇到 429、403、503 就停下，没抓的留在队列里，改天再跑同一条命令接着抓，不要换法子硬闯。
         可以随时中断（Ctrl+C、超时、--max 到了）：每抓一页就记进 index.jsonl，队列存在 crawl_state.json，
         再运行同一条命令就接着抓，已存过的页不重复保存。抓完会删掉 crawl_state.json。
 pdf：把 PDF 文字层转成一页一段，带“[PDF第N页]”标记，去掉中文着重点和折行。
@@ -28,7 +29,9 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
+import urllib.robotparser
 from pathlib import Path
 from queue import Queue
 
@@ -87,6 +90,13 @@ def cmd_crawl(a):
     out = Path(a.corpus)
     (out / "txt").mkdir(parents=True, exist_ok=True)
     host = urllib.parse.urlparse(a.seed[0]).netloc
+    robots = urllib.robotparser.RobotFileParser()
+    try:
+        robots.parse(fetch(f"{urllib.parse.urlparse(a.seed[0]).scheme}://{host}/robots.txt").decode("utf-8", "replace").splitlines())
+    except Exception:
+        robots.parse([])
+    a.workers = max(1, min(a.workers, 2))
+    a.delay = max(a.delay, float(robots.crawl_delay(UA) or 0) * a.workers)
     idx_path, state_path, pdf_path = out / "index.jsonl", out / "crawl_state.json", out / "pdfs.json"
     done = {}  # 已存过的 URL → 文件名
     if idx_path.exists():
@@ -124,6 +134,9 @@ def cmd_crawl(a):
                 if url is not None:
                     q.put(url)  # 留在队列里，下次接着抓
                 q.task_done(); return
+            if not robots.can_fetch(UA, url):
+                print("robots.txt 不许抓，跳过", url, flush=True)
+                q.task_done(); continue
             with lock:
                 st["busy"].add(url)
             try:
@@ -159,6 +172,13 @@ def cmd_crawl(a):
                         print(f"已抓 {n} 页，队列 {q.qsize()}", flush=True)
                     if n % 200 == 0:
                         save_state()
+            except urllib.error.HTTPError as e:
+                print("出错", url, e.code, flush=True)
+                if e.code in (403, 429, 503):       # 对方在限流或拒绝：停手，这一页留在队列里
+                    if not st["stop"]:
+                        print(f"对方返回 {e.code}，停止抓取。过几个小时或改天再跑同一条命令接着抓。", flush=True)
+                    st["stop"] = True
+                    q.put(url)
             except Exception as e:
                 print("出错", url, repr(e)[:120], flush=True)
             finally:
@@ -262,9 +282,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("crawl"); p.add_argument("corpus")
     p.add_argument("--seed", action="append", required=True); p.add_argument("--allow", action="append", required=True)
-    p.add_argument("--max", type=int, default=4000, help="本次新存大约多少页就停（正在抓的几页会存完）")
-    p.add_argument("--delay", type=float, default=0.3, help="每个线程两次请求之间的间隔（秒）")
-    p.add_argument("--workers", type=int, default=3, help="同时抓几页，别超过 6")
+    p.add_argument("--max", type=int, default=1500, help="本次新存大约多少页就停（正在抓的几页会存完）")
+    p.add_argument("--delay", type=float, default=1.5, help="每个线程两次请求之间的间隔（秒）")
+    p.add_argument("--workers", type=int, default=1, help="同时抓几页，别超过 2")
     p.add_argument("--restart", action="store_true", help="不接着上次的队列，从种子页重来（已存的页不重复保存）")
     p = sub.add_parser("pdf"); p.add_argument("corpus"); p.add_argument("file")
     p.add_argument("--title", required=True); p.add_argument("--url", default="")

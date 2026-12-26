@@ -144,6 +144,30 @@ python <skill>/scripts/diff_review.py . --rev HEAD~3 --chapters 07 12       # �
 
 主控逐条看回报再定，拿不准的交给用户。
 
+### 用脚本分份复核
+
+`independent_review.py` 把全书切成几十份，交给另一个模型（默认本机的 Codex，也可以换命令或分给子代理），再把意见汇成一张核实表：
+
+```bash
+python <skill>/scripts/independent_review.py make . --mode errors     # 第 2 道：对照原文查实质错译
+python <skill>/scripts/independent_review.py run . --mode errors      # 中断、失败了再跑一次，只补没做的
+python <skill>/scripts/independent_review.py table . --mode errors    # 逐条核实，填“采纳”“改为”“处理理由”
+python <skill>/scripts/independent_review.py apply . --mode errors
+```
+
+顺序是 `errors`（错译）→ `polish`（长定语、照搬、错字）→ `recheck --rev <改前的提交>`（只看改过的段落）→ `proof`（只读中文）。先改对再改顺，免得一句改两遍。make 之前先把固定译名和有意的处理写进 `audit/review/known.md`。
+
+一本约 26 万字的韩文书这样过了三轮：错译提 215 条、采纳 183 条；润色提 1041 条、采纳 1018 条；改后复核提 87 条、采纳 68 条。几条教训：
+
+- **抽查不能代替复核。** 复核之前随机抽了 36 段对照原文，一处错译也没看出来，通读却查出 183 处。抽查没问题，只能说抽到的没问题。
+- **大改之后必须再看一遍改过的段落。** 第三轮抓出两句是上一轮改断的：一句只剩半截，一句少了几个字。批量替换最容易出这种错，自己又看不出来。
+- **意见要逐条对照原文，不能全收。** 不采纳的多半是复核者没看到注释或页面图，不知道那是有意改的。
+- 每条的原文、原译、改法、理由都留在表里，用户随时能翻。
+
+### 没做就说没做
+
+三道复核是交付的条件。**哪一道没做，交付时第一句就说，不要写成“随机抽查未发现问题”，也不要等用户问。** 没过复核的成品叫“初稿”，在文件说明里也这样写。复核者和译者都是 AI 时，要说明没有懂原文的人审校过。
+
 派复核时的几点经验：
 
 - 书不长时，前两道可以合成一道，按章分两三路并行；第三道等前两道的意见落地后再做。
@@ -155,6 +179,6 @@ python <skill>/scripts/diff_review.py . --rev HEAD~3 --chapters 07 12       # �
 ## 完成标准
 
 - 全书每章都对照原文读过一遍（`polished_chapters` 覆盖全部）；
-- 三道独立复核都做过，回报都处理了；
+- 三道独立复核都做过，回报都处理了；没做的那几道已经明白告诉用户；
 - `polish-check`、`check`、`audit-check` 通过；
 - `polish/polish-log.json` 记录了所有改动。

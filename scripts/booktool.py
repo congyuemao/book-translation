@@ -154,7 +154,7 @@ def strip_refs(text):
 SCALE_RE = re.compile(r"(\d[\d,.]*\d|\d)\s*(billion|million|thousand|亿|万)", re.I)
 SCALE = {"billion": 10 ** 9, "million": 10 ** 6, "thousand": 10 ** 3, "亿": 10 ** 8, "万": 10 ** 4}
 CENTURY_RE = re.compile(r"(\d{1,2})世纪(\d)0年代|(?<![\d世纪])(\d)0年代")
-YEAR_RANGE_RE = re.compile(r"\b(\d{4})[-–](\d{1,2})(?!\d)")
+YEAR_RANGE_RE = re.compile(r"\b(\d{4})[-–](\d{1,2})(?![\d]|[-–]\d)")      # 2008-9 是年份范围，2008-09-05 是日期
 
 
 def _plain_number(token):
@@ -192,6 +192,65 @@ def normalize_numbers(text):
     return YEAR_RANGE_RE.sub(year_range, text)
 
 
+# 韩文、日文和中文都有“20만 6000”“1조 3500억”这种大单位和零头分开写的数，先合成一个整数（1500多万 按 1500万 算）
+_N = r"(\d[\d,.]*)\s*[多余]?\s*"
+MYRIAD_RE = re.compile(rf"(?:{_N}(?:조|兆|万亿)\s*)?(?:{_N}[억億亿]\s*)?(?:{_N}[만萬万]\s*)?(\d{{1,3}},\d{{3}}|\d{{1,4}})?"
+                       r"(?![\d,.]*\s*(?:[년年월月일日%％]|퍼센트|세기|世纪|억|만|조))")
+HAN_DIGIT = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"〇": 0, "两": 2}
+HAN_UNIT = {"十": 10, "百": 100, "千": 1000}
+
+
+def join_myriads(text):
+    def join(m):
+        parts = m.groups()
+        if not any(parts[:3]):
+            return m.group(0)
+        try:
+            total = sum(float(_plain_number(v)) * k for v, k in zip(parts, (10 ** 12, 10 ** 8, 10 ** 4, 1)) if v)
+        except ValueError:
+            return m.group(0)
+        return f" {round(total)} "
+    text = re.sub(r"코로나\s*19|\d+쪽", " ", text)          # 病名译成“新冠”，原书页码不译
+    return re.sub(r"(?<![\d,.])(?=\d[\d,.]*\s*[多余]?\s*[조兆억億亿만萬万])" + MYRIAD_RE.pattern, join, text)
+
+
+def han_value(s):
+    total = cur = 0
+    for c in s:
+        if c in HAN_DIGIT:
+            cur = HAN_DIGIT[c]
+        else:
+            total, cur = total + (cur or 1) * HAN_UNIT[c], 0
+    return total + cur
+
+
+def han_numbers(text):
+    """译文里写成汉字的数：百分之四十三、二十五、五一六（逐个数字也算，对应 5·16）、三万、90年代。"""
+    out = set()
+    for m in re.finditer(r"([零〇一二两三四五六七八九十百千]+)([万亿]?)", text):
+        s, scale = m.group(1), {"万": 10 ** 4, "亿": 10 ** 8}.get(m.group(2), 1)
+        if re.search(r"[十百千]", s):
+            out.add(han_value(s) * scale)
+        else:
+            digits = [HAN_DIGIT[c] for c in s]
+            out |= {int("".join(map(str, digits))) * scale, *digits}
+            if len(s) == 3:                 # 五一八 = 5·18，四一九 = 4·19
+                out |= {digits[1] * 10 + digits[2]}
+    for d in re.findall(r"(\d0)年代", text):
+        out |= {1900 + int(d), 1800 + int(d)}
+    return out
+
+
+def missing_numbers(source, target, cjk):
+    """原文有、译文没有的数。cjk：原文是韩文、日文，数字写法和中文交错，只看有没有、不比次数，
+    并承认汉字数字。英文等原文仍按次数比，写成汉字的照旧报出来看一眼。"""
+    if not cjk:
+        return list(numbers(source) - numbers(target))
+    a, b = numbers(join_myriads(source)), numbers(join_myriads(target))
+    have, han = {k.lstrip("0") or "0" for k in b}, han_numbers(target)
+    return [k for k in a if (k.lstrip("0") or "0") not in have and not (k.isdigit() and int(k) in han)]
+
+
 def numbers(text):
     text = normalize_numbers(strip_refs(re.sub(r"<!--.*?-->", "", text, flags=re.S)))
     tokens = re.findall(r"\d[\d,.]*\d|\d", text)
@@ -225,7 +284,12 @@ def term_pattern(terms, ignore_case=True):
     parts = []
     for term in terms:
         escaped = re.escape(term)
-        parts.append(rf"(?<!\w){escaped}(?!\w)" if re.match(r"^\w", term, re.A) else escaped)
+        if re.match(r"^[가-힣]", term):
+            # 韩文助词粘在词后面，所以只限定词头；单音节词还要求后面不是别的词（“100만 환”是圜，“환자”不是）
+            tail = r"(?![가-힣])|(?=[은는이가을를의에로과와도만](?![가-힣]))" if len(term) == 1 else ""
+            parts.append(rf"(?<![가-힣]){escaped}(?:{tail})")
+        else:
+            parts.append(rf"(?<!\w){escaped}(?!\w)" if re.match(r"^\w", term, re.A) else escaped)
     return re.compile("|".join(parts), re.I if ignore_case else 0) if parts else None
 
 
@@ -621,15 +685,15 @@ def check_chapter(path, zh_path, glossary, source_lang, report):
         if source_block is None:
             continue
         source_block, block = nocomment(source_block), nocomment(block)
-        if median and key in ratios:
+        if median and key in ratios and not source_block.startswith("!["):     # 图片说明是自拟的，不比长短
             floor = 0.35 if re.search(r"[぀-ヿ㐀-鿿]", source_block) else 0.7
             if ratios[key] < max(0.45 * median, floor):
                 report.warn(at, f"译文明显偏短（{ratios[key]:.2f}，本章中位 {median:.2f}），对照原文查漏译：{source_block[:50]}")
             elif ratios[key] > 2.5 * median:
                 report.warn(at, f"译文明显偏长（{ratios[key]:.2f}，本章中位 {median:.2f}），查是否添加了内容")
-        missing = numbers(source_block) - numbers(block)
+        missing = missing_numbers(source_block, block, source_lang in ("ko", "ja") or bool(re.search(r"[가-힣぀-ヿ]", source_block)))
         if missing:
-            report.warn(at, "原文数字未在译文中原样出现（如已换算成万、亿，请核对换算结果）：" + ", ".join(list(missing)[:6]))
+            report.warn(at, "原文数字未在译文中原样出现（如已换算成万、亿，请核对换算结果）：" + ", ".join(missing[:6]))
         for pattern, wanted, name in terms:
             if pattern.search(source_block) and wanted and not any(w in block for w in wanted):
                 report.warn(at, f"术语 {name} 在原文出现，译文没有 {wanted[0]}")

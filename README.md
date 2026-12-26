@@ -38,6 +38,8 @@ git clone https://github.com/congyuemao/book-translation.git ~/.codex/skills/boo
 - `scripts/build_book.mjs`（合成 PDF）：Node.js 22+、`marked`、`playwright`、Python 的 `pypdf`，以及本机的 Chrome 或 Edge。
 - 字体子集（可选，建议安装）：`fonttools`、`brotli`，以及 Noto Serif SC 和 Noto Sans SC。没有的话也能出书，但 PDF 里部分汉字的复制和搜索可能对不上。
 - `scripts/epub2md.py`（EPUB 转 MD）、`scripts/polish_tool.py`（逐段润色）、`scripts/notes_tool.py`（插注删注）、`scripts/diff_review.py`（改动对照页）、`scripts/md_export.py`（导出全书 MD）、`scripts/corpus.py`（本地引文语料）：Python 3 标准库；`corpus.py pdf` 需要 `pypdf`。
+- `scripts/webget.py`、`scripts/wiki_lookup.py`（守规矩的联网查证）、`scripts/independent_review.py`（分份独立复核，默认调用本机的 Codex，可换别的命令）：Python 3 标准库。
+- `scripts/photo_match.py`（给黑白照片找彩色原片）、`scripts/image_text.py`（插图标语汉化）：`numpy`、`Pillow`。`scripts/scan_shrink.py`（压小扫描件）：`pymupdf`、`numpy`、`scipy`、`Pillow`。
 - `scripts/index_tool.py`（重做索引）：`pypdf`。`scripts/pdf_sheet.py`（缩略图拼页）：`pypdfium2`、`Pillow`。`scripts/halftone.py`（封面照片网点化）：`numpy`、`Pillow`。`scripts/cover_preview.mjs`（封面预览）：`playwright` 和本机的 Chrome 或 Edge。
 - `scripts/ocr_cover.py`（扫描件转写查漏）：Python 3 标准库。`scripts/detext.py`（擦掉扫描图上的文字、补回底色，用于封面去字重排和地图汉化）：`numpy`、`Pillow`。
 - `assets/replica/`（复刻杂志、小册子原版式的排版器）：Python 的 `Pillow`、`fonttools`、`brotli`，Node 的 `playwright`，以及本机的 Chrome 或 Edge。用法见 [assets/replica/README.md](assets/replica/README.md)。
@@ -48,7 +50,11 @@ git clone https://github.com/congyuemao/book-translation.git ~/.codex/skills/boo
 
 脚本只保证不漏、不乱、不矛盾：段落对应、注释编号、数字、术语、引文台账和版面基本项。它判断不了译得好不好，也不能替代人工校对。
 
-生图模型汉化封面还没有实际测试。扫描件（自动 OCR 质量很差）的逐页转写、去字重排封面、地图汉化和复刻原版式，在一本 32 页的小册子上用过。
+生图模型汉化封面还没有实际测试。扫描件（自动 OCR 质量很差）的逐页转写、去字重排封面、地图汉化和复刻原版式，在一本 32 页的小册子上用过。韩译中、分份独立复核、扫描件压缩、换彩色原片和插图标语汉化，在一本 645 页的韩文书上用过。
+
+## 联网的规矩
+
+脚本访问网站时单线程、有间隔、守 robots.txt、存缓存，遇到限流或拒绝就停。别人的网站不是数据源，请不要为了快改大并发。详见 [references/web.md](references/web.md)。
 
 ## 版权
 
