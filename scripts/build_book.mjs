@@ -66,6 +66,21 @@ const L = english ? {
   rights: '原书版权归原作者及权利方所有。', backTo: '回到正文', number: n => `第${n}章`,
   srcOpen: '（', srcJoin: '，', srcClose: '）', wide: '　', wide2: '　　',
 };
+// 章首首字放大（英文书的惯例）：build.drop_cap 填放大几行（2 或 3），不填就没有。只放大各章真正的第一段；
+// 没有章号的篇目（序言等）要放大，把文件前缀写进 build.drop_cap_sections
+const dropLines = Number(build.drop_cap) || 0, dropMissed = [];
+if (dropLines && !(Number.isInteger(dropLines) && dropLines >= 2 && dropLines <= 5)) fail('build.drop_cap 要填 2 到 5 之间的整数');
+const DROP_CSS = !dropLines ? '' : `
+.chapter-body p.drop-cap{text-indent:0;orphans:${dropLines + 1}}
+.chapter-body p.drop-cap::first-letter{initial-letter:${dropLines};font-family:var(--serif,serif);font-weight:400;color:var(--accent,currentColor);margin-right:.12em}`;
+function dropCap(body, c) {
+  if (!dropLines || !(c.number || (build.drop_cap_sections || []).some(p => c.file.startsWith(p)))) return body;
+  // 跳过前面的讨论题框和小标题；紧接着的必须是以字母开头的普通段落（引文、插图、数字开头的不放大）
+  let done = false;
+  const out = body.replace(/^((?:\s|<section class="discussion[\s\S]*?<\/section>|<h[23][^>]*>[\s\S]*?<\/h[23]>)*)<p>(?=(?:<(?:em|strong)>)?[“‘"']?\p{L})/u, (m, lead) => { done = true; return `${lead}<p class="drop-cap">`; });
+  if (!done) dropMissed.push(c.number || c.shortTitle);
+  return out;
+}
 const target = { title: english ? project.title_en : project.title_zh, subtitle: english ? project.subtitle_en : project.subtitle_zh, author: english ? project.author_en : project.author_zh };
 // 直引号换弯引号：看前一个字符（跳过 * 和 _）是不是空白、开括号或破折号
 const curly = s => s.replace(/["']/g, (q, i) => {
@@ -344,6 +359,7 @@ function renderChapter(c) {
   if (english) body = body.replace(/(<h[23][^>]*>)([\s\S]*?)(<\/h[23]>)/g, (m, a, b, z) => a + keepHyphens(b) + z);
   let art = '';
   if (theme) ({ body, art } = applyStructure(body, c));
+  body = dropCap(body, c);
   const opener = theme ? themedOpener(c, openerText, art) : `<header class="chapter-opener">${c.number ? `<span class="chapter-number">${escapeHtml(c.number)}</span>` : ''}<h1 id="title-${c.id}"><span class="chapter-title">${escapeHtml(c.shortTitle)}</span></h1><div class="opener-rule"></div></header>`;
   return `<section id="${c.id}" class="book-section ${c.kind}">${opener}<div class="chapter-body">${body}</div>${notesHtml}</section>`;
 }
@@ -450,7 +466,7 @@ function makeHtml(pageMap) {
       ? `#${c.id}{page:${c.id}}@page ${c.id}:left{${off}@bottom-left{content:counter(page) '${L.wide2}${head}';${runningStyle}}}@page ${c.id}:right{${off}@bottom-right{content:'${name}${L.wide2}' counter(page);${runningStyle}}}`
       : `#${c.id}{page:${c.id}}@page ${c.id}:left{@top-center{content:''}@top-left{content:'${head}';${runningStyle}}}@page ${c.id}:right{@top-center{content:''}@top-right{content:'${name}';${runningStyle}}}`;
   }).join('\n') : '');
-  return `<!doctype html><html lang="${L.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}</style></head><body class="${reading ? 'edition-reading' : 'edition-full'}"><main id="book">
+  return `<!doctype html><html lang="${L.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}${DROP_CSS}</style></head><body class="${reading ? 'edition-reading' : 'edition-full'}"><main id="book">
 ${coverSection}${reading ? '' : editionSection}
 <section class="toc-page" id="book-toc"><h1>${L.contents}</h1><ol>${toc}</ol>${reading && build.reading_note ? `<p class="reading-note">${escapeHtml(english ? curly(build.reading_note) : build.reading_note)}</p>` : ''}</section>
 ${renderedChapters.join('\n')}
@@ -574,6 +590,7 @@ try {
   if (otherResidue.length) warnings.push(`正文或注释里有 ${otherResidue.length} 处疑似没渲染的 Markdown 符号（__、反引号、](、行首 #），确实要印的写成转义（\\_ \\\` \\#）`, ...residueLines(otherResidue));
   if (unlinkedFeatures.length) warnings.push(`► 后面的篇名和本章标题对不上，没加链接：${unlinkedFeatures.join('；')}`);
   if (report.staleIndexLinks) warnings.push(`索引里有 ${report.staleIndexLinks} 个页码超出末页，是旧页码：重新算一遍索引再出书`);
+  if (dropMissed.length) warnings.push(`这些篇目开头不是以字母起头的普通段落，首字没有放大：${dropMissed.join('、')}`);
   if (backKind === 'none') warnings.push('没有封底（cover/back.html 或 cover/back.png）');
   if (noteCrossRefs.length) warnings.push(`阅读版去掉了注释和译者说明，这些地方还在提到它们，请改写：${noteCrossRefs.slice(0, 10).join('；')}`);
   if (audit?.statuses?.not_reviewed) warnings.push(`台账还有 ${audit.statuses.not_reviewed} 条引文没有核查`);
