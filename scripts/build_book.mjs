@@ -237,6 +237,7 @@ if (sample) {
 // ---------- 渲染章节 ----------
 const expectBlocks = [];
 const noteCrossRefs = [];
+const markBeforePunct = [];
 // 每段 Markdown 另渲染一份，供下面查符号残留。转义写出的 \* \_ \` \# 等是有意印出的符号，这一份里换成全角，不算残留。
 const LITERAL_MARKS = { '*': '＊', '_': '＿', '`': '｀', '#': '＃', '[': '［', ']': '］', '(': '（', ')': '）' };
 const markLiteral = token => { if (token.type === 'escape' && LITERAL_MARKS[token.text]) token.text = LITERAL_MARKS[token.text]; };
@@ -306,6 +307,7 @@ function renderChapter(c) {
   if (/(?:校注|译者注)[：:]/.test(parts[0])) throw new Error(`${c.file} 正文里还有校注，应移入章末注释`);
   let prose = parts[0];
   let notesHtml = '';
+  if (english) for (const m of prose.matchAll(/.{0,20}\[\d+\](?=[,.;:?!])/g)) markBeforePunct.push(`${c.file}：${m[0].trim()}`);
   if (reading) {
     // 阅读版只留标了 <!--读者--> 的注释（或用 <!--读者：替代文字--> 给出阅读版的说法），按出现顺序重新编号；其余注号删去。
     const keep = new Map();
@@ -592,6 +594,7 @@ try {
   if (report.staleIndexLinks) warnings.push(`索引里有 ${report.staleIndexLinks} 个页码超出末页，是旧页码：重新算一遍索引再出书`);
   if (dropMissed.length) warnings.push(`这些篇目开头不是以字母起头的普通段落，首字没有放大：${dropMissed.join('、')}`);
   if (backKind === 'none') warnings.push('没有封底（cover/back.html 或 cover/back.png）');
+  if (markBeforePunct.length) warnings.push(`英文注号应放在逗号、句号后面，这些放在了前面：${markBeforePunct.slice(0, 10).join('；')}`);
   if (noteCrossRefs.length) warnings.push(`阅读版去掉了注释和译者说明，这些地方还在提到它们，请改写：${noteCrossRefs.slice(0, 10).join('；')}`);
   if (audit?.statuses?.not_reviewed) warnings.push(`台账还有 ${audit.statuses.not_reviewed} 条引文没有核查`);
   if (!fontNote.embedded) warnings.push(`未嵌入字体子集（${fontNote.reason}）：HTML 依赖本机字体`);

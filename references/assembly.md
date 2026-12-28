@@ -63,7 +63,29 @@ python <skill>/scripts/md_export.py . build/全书译文_阅读版.md --reading
 
 ## 索引
 
-用户要索引时才做。前提是原文锚点带原书页码（`<!--b014 p.95-->`；EPUB 用 `epub2md.py` 转就会带上）。步骤：
+用户要索引时才做。**先看原书索引对不对，再换算页码。** 换算脚本只会照搬，原书索引和录入时的错它看不出来。
+
+### 先逐条翻回原书看
+
+`index_look.py` 把每个词条在原书各页的上下文列出来，**每一处都要由人（或你自己）读过再判断，不能拿“找到了这个词”当通过**：
+
+```bash
+python <skill>/scripts/index_look.py look . --index source/index/raw.tsv --pages source/raw --from 1 --to 60
+python <skill>/scripts/index_look.py apply . --index source/index/raw.tsv --decisions source/index/decisions.tsv --out source/index/final.tsv
+```
+
+看四样：
+
+- **同形误收。** 原书索引常是按字面检索做的。一本韩文书的索引里，“自由主义”收进了“新自由主义”，人名“曹国”收进了“祖国”，“烈士”收进了“子公司”，两个简称相同的政党互相串页。外文里也有（liberalism 收进 neoliberalism，姓氏相同的两个人）。
+- **录入漏错。** 扫描件的索引录成文字时会漏页码（那本书漏了 7 个），也会把“542, 565”录成“542~565”。录完对着页面图逐行核一遍，不要只看识别文字。
+- **没有字面的页。** 可能是原书按大意标的，留着；也可能是录错了，翻页面图。
+- **原书索引本来就不全的条目**，照原书，不扩充，交付时说一句。
+
+增删都写进 `decisions.tsv`，每条写理由；`raw.tsv` 保持原书原样，换算一律用 `final.tsv`。同一本书出两种译本时，两版共用一份 `final.tsv`。
+
+### 再换算页码
+
+`index_tool.py` 用于英文等拉丁文字的原书（它读 `source/chapters/<前缀>_index.md`，看过之后把决定改进这个文件）；原文是中日韩语的要自己写，见下文“两版页码不同的索引”。前提是原文锚点带原书页码（`<!--b014 p.95-->`；EPUB 用 `epub2md.py` 转就会带上）。步骤：
 
 1. 把原书索引整理成 `source/chapters/<前缀>_index.md`，每个词条一段：`Head: 12, 45–47`；有子条目的写成 `Head: sub one: 12; sub two: 30`；参见写成 `Head: see Other`。
 2. 建词条译名表 `glossary/index_terms.tsv`（表头 `anchor`、`source`、`zh`），译名同术语表一致；有子条目的，`source` 和 `zh` 都用分号分开，第一项是主条目。原书索引排版出错、一段挤了两个词条的，写进 `glossary/index_overrides.json`（格式见脚本开头）。
@@ -75,7 +97,17 @@ python <skill>/scripts/md_export.py . build/全书译文_阅读版.md --reading
    node <skill>/scripts/build_book.mjs .
    ```
 
-脚本先在原书那一页的英文段落里找词条，再落到对应中文段所在的页；找不到再查中文关键词，在前后几页补查。`build/index_report.txt` 列出就近改页的和“未能核实”的，后者要逐条看。正文改过就要重跑这三步，否则页码会错。阅读版一般不放索引（`build.reading_exclude` 里加上索引的前缀）。索引页用全角空格对齐时，给索引正文加 `white-space:break-spaces`，不然行尾空格溢出会让 Chrome 把整本 PDF 缩小（`pdf_sheet.py` 会报这个问题）。
+脚本先在原书那一页的英文段落里找词条，再落到对应中文段所在的页；找不到再查中文关键词，只在前后两页补查。`build/index_report.txt` 列出就近改页的和“未能核实”的，后者要逐条看。
+
+无论用哪个脚本，换算都守这几条（都是出过错的）：
+
+- 先认准原文词在原书**哪一页、哪一句**，再到对应译文句里定页。译文里没有字面对应，就按它在段中的位置折算，**不拿别处的同名词顶替**。
+- 页段（12—18）的两端只认正文，不能落到章末注上。有一条因此从几页变成了连续 23 页。页段比原书长出一截的都要看。
+- 只有原书脚注里的词，才指向译本的注释页。
+- 章名、篇名分隔页、章末只有几行的短页最容易差一页，专挑这些页抽看。
+- 换算完，把字面对不上的逐条翻开那一页看；容易混的党名、人名再反过来查一遍：指到的页上说的是不是这一个。
+
+正文改过就要重跑这三步，否则页码会错。阅读版一般不放索引（`build.reading_exclude` 里加上索引的前缀）。索引页用全角空格对齐时，给索引正文加 `white-space:break-spaces`，不然行尾空格溢出会让 Chrome 把整本 PDF 缩小（`pdf_sheet.py` 会报这个问题）。
 
 ## 封面
 
@@ -274,7 +306,7 @@ python -m pip install -r <skill>/scripts/requirements.txt
 
 **二级书签：** 各章的附录短文（`build.structure.feature`）和注释自动做成二级书签；找不到页码的会报错。
 
-**勘误注哪些进阅读版：** 正文已经改正的，勘误经过只留完整版。正文照原文译出、注里指出不准确的（牵涉作者论述、图说、因果先后），阅读版也要显示，否则读者只看到错的那句。写完把注遮住读一遍正文，会误会的就得留。
+**勘误注哪些进阅读版：** 正文已经改正的，勘误经过只留完整版。正文照原文译出、注里指出不准确的（牵涉作者论述、图说、因果先后），阅读版也要显示，否则读者只看到错的那句。写完把注遮住读一遍正文，会误会的就得留。出书前跑 `notes_tool.py errata .`，它列出所有没标 `<!--读者-->` 的译者说明，逐条看一遍；一本书前后补标过两轮，对照原文通读时仍发现中英两版合计漏标 26 处。
 
 中文字体默认用 Noto Serif SC 和 Noto Sans SC（可从项目的 `fonts/`、`BOOK_FONT_DIR` 或系统字体目录找到），脚本按全书用字生成子集并嵌入 HTML 和 PDF，HTML 因此可离线阅读。**这一步不只是为了好看**：直接用系统里的这两个字体时，Chrome 会把“一”“马”等字写成部首码位，PDF 看着正常，复制和搜索却对不上。
 
@@ -329,6 +361,7 @@ python <skill>/scripts/pdf_sheet.py build/<书名>_阅读版.pdf build/sheet_rea
 `project.json` 的 `target_lang` 以 `en` 开头时，`build_book.mjs` 出英文书，其他流程一样：
 
 - 译稿放 `en/`（可用 `build.text_dir` 改），注释区标题写 `## Notes`，章标题写 `# Chapter 1 Title`，互见写 `(►In Focus: 篇名)`；书名、副标题、作者写 `title_en`、`subtitle_en`、`author_en`。
+- 注号放在逗号、句号后面（中文放在前面），后来补注最容易放错；放错的出书时会列在 `warnings` 里。
 - 稿子里用直引号，排版时自动换弯引号。译名后的 `<!--原文：…-->`、`<!--读者-->` 用法不变。
 - 章名长，书眉会冲出页边：在 `build.running_titles` 里按文件前缀写短名。
 - 版式另写一份放项目的 `themes/`：中文版式的楷体、首行缩进两格、字距在英文里都不合适。

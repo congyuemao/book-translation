@@ -20,8 +20,9 @@
    看中文关键词出现在哪页，或按词在英文段里的位置估计）。
 3. 英文段里找不到（原书索引常有一两页的出入）：在原书第 p 页对应的中文页码范围里找中文关键词。
 4. 连续页码 a–b：从 a 页第一段所在页算到 b 页最后一段所在页。
-5. 补查：中文关键词（含术语表别名）不在该页时，先在前后两页找，再在前后八页找，全书只出现一页的就用那一页；
-   还对不上的列为“未能核实”，原样换算，不改。
+5. 补查：中文关键词（含术语表别名）不在该页时，只在前后两页找。再远的同名词多半说的是别的事，不拿来顶替：
+   照原书位置换算，列为“未能核实”，附上全书哪几页有这个词，逐条看。
+换算之前先用 index_look.py 逐条看过原书索引：误收的同形词、录漏的页码，本脚本看不出来，会照搬。
 结果写回 zh/<前缀>_*.md（保留第一段的标题和说明），报告写到 build/index_report.txt。
 PDF 的页码必须就是书上印的页码（build_book.mjs 从封面算起，正好如此）。改了任何正文都要重新出一次完整版、
 重跑本脚本，再合成两版。
@@ -82,6 +83,7 @@ def main():
 
     # 1. 中文段落 → PDF 页
     blockpage, chapter_end, cursor, unlocated = {}, {}, toc + 1, 0
+    HEAD = "注释与引用"
     for pre in body_prefixes:
         text = zh_files[pre].read_text(encoding="utf-8").split("\n## 注释与引用")[0]
         for m in BLOCK.finditer(text + "\n\n"):
@@ -102,8 +104,10 @@ def main():
             blockpage[(pre, int(m.group(1)))] = cursor = found
         end = cursor
         for pn in range(cursor, min(cursor + 12, index_start)):
-            if "注释与引用" in pages[pn]:
-                end = pn
+            if HEAD in pages[pn]:
+                # 注释另起一页时，正文到前一页为止：页段的末尾不能落到注释上
+                tail = s[-6:] if s else ""
+                end = pn if pn == cursor or (tail and tail in pages[pn].split(HEAD)[0]) else pn - 1
                 break
         chapter_end[pre] = end
     keys_sorted = sorted(blockpage)
@@ -201,7 +205,7 @@ def main():
         hit = [pn for pn in range(lo, hi + 1) if has(pn, zks)]
         return (hit[0] if hit else lo), ("zh" if hit else "guess")
 
-    def refine(pn, zks, single, how, head, report):
+    def refine(pn, zks, how, head, report):
         """补查：关键词不在该页时就近改正。"""
         if has(pn, zks):
             return pn
@@ -213,14 +217,6 @@ def main():
         if how == "en":
             return pn  # 英文段落里有这个词，中文用了别的说法，信英文段落的定位
         where = [q for q in range(toc + 1, index_start) if has(q, zks)]
-        close = [q for q in where if abs(q - pn) <= 8]
-        if close:
-            q = min(close, key=lambda q: abs(q - pn))
-            report.append(f"稍远 {head}：{pn + 1}→{q + 1}")
-            return q
-        if len(where) == 1 and single:
-            report.append(f"唯一 {head}：{pn + 1}→{where[0] + 1}")
-            return where[0]
         report.append(f"未能核实 {head}：第{pn + 1}页（全书出现在 {[q + 1 for q in where[:10]]}）")
         return pn
 
@@ -232,7 +228,7 @@ def main():
     def map_refs(tail, en, zh, report):
         zks, eks = zh_keys(zh), en_keys(en)
         refs = re.findall(r"(?<![\w])([ivxlc]+|\d+)(?:\s*[–—-]\s*([ivxlc]+|\d+))?(?![\w])", tail)
-        out, singles = [], [r for r in refs if not r[1]]
+        out = []
         for a_, b_ in refs:
             a_, b_ = expand(a_, b_)
             if b_:
@@ -248,7 +244,7 @@ def main():
             pn, how = page_for(a_, eks, zks, report, zh)
             if pn is None:
                 continue
-            out.append(refine(pn, zks, len(singles) == 1, how, zh, report))
+            out.append(refine(pn, zks, how, zh, report))
         return fmt([p + 1 for p in out])
 
     def fmt(nums):
@@ -309,7 +305,7 @@ def main():
                 lines.append(f"{z}　*{e}*　{map_refs(tail, e, z, report)}")
         out.append(f"<!--{anchor}" + (f" p.{m.group(2)}" if m.group(2) else "") + "-->\n" + "\n\n".join(lines))
 
-    counts = {k: sum(1 for r in report if r.startswith(k)) for k in ("就近", "稍远", "唯一", "未能核实", "无此原书页")}
+    counts = {k: sum(1 for r in report if r.startswith(k)) for k in ("就近", "未能核实", "无此原书页")}
     (root / "build").mkdir(exist_ok=True)
     (root / "build" / "index_report.txt").write_text("\n".join(report + [f"缺译名 {u}" for u in unmapped]) + "\n", encoding="utf-8")
     print(f"PDF {len(pages)} 页；中文段落定位 {len(blockpage)} 段，未定位 {unlocated} 段；词条 {len(out)} 个，缺译名 {len(unmapped)} 个")

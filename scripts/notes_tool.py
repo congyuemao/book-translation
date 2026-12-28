@@ -4,6 +4,7 @@
     python notes_tool.py add    <项目目录> <章前缀> "<锚定文字>" "<注释正文>"
     python notes_tool.py remove <项目目录> <章前缀> <注号>
     python notes_tool.py lint   <项目目录> [章前缀 ...]
+    python notes_tool.py errata <项目目录> [章前缀 ...]
 
 add：注号挂在锚定文字后面。锚定文字必须在该章正文里只出现一次，且后面不能紧跟已有注号。
      给阅读版看的读者注释，在注释正文末尾加 <!--读者-->（或 <!--读者：阅读版只显示的说法-->）。
@@ -14,6 +15,10 @@ remove：删掉正文里的注号和对应注释。
 
 lint：检查注号是否从 1 连续、注号和注释条数是否一致；注释里有没有写段号（读者看不到）；
 “同上”紧跟在读者注释后面（多半指错）；正文里注号放在句号后面（应放在标点前）。
+
+errata：列出没有标 <!--读者--> 的译者说明（出处注除外），连同正文那一句，供逐条看。正文已经改正的不用管；正文照译了
+不准的说法，就要补上标记，否则阅读版的读者只看到错的那句。不靠“原书有误”这类字眼去筛：纠正往往写成“正式被捕是在
+1月5日”“次序有出入”，按字眼找十条只能找到一条。
 """
 import argparse
 import re
@@ -160,14 +165,41 @@ def cmd_lint(a):
     return 1 if problems else 0
 
 
+ERRATA = re.compile(r"译者注|校注|译按|编者按|(原书|原文|作者|此处|这里|图说)[^。]{0,40}?(有误|误(?!会|解)|不准确|不确切|不符|写成|写作|实为|应为|应是)")
+FIXED = re.compile(r"据改|改正|已改|改为|今改|径改|更正")
+
+
+def cmd_errata(a):
+    files = [chapter(a.project, c) for c in a.chapters] if a.chapters else sorted((Path(a.project) / "zh").glob("*.md"))
+    total = fixed = 0
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        if HEAD not in text:
+            continue
+        body, notes = text.split(HEAD, 1)
+        for m in filter(None, map(NOTE_LINE.match, notes.split("\n"))):
+            n, t = int(m.group(1)), m.group(2)
+            if "<!--读者" in t or not ERRATA.search(t):
+                continue
+            if FIXED.search(t):
+                fixed += 1
+                continue
+            i = body.find(f"[{n}]")
+            total += 1
+            print(f"{path.name} 注 {n}\n  正文：……{body[max(0, i - 50):i].strip()}\n  注：{re.sub(r'<!--.*?-->', '', t)[:160]}")
+    print(f"共 {total} 条，逐条看：正文还是不准的说法，就在注末加 <!--读者-->；另有 {fixed} 条注里写明正文已改，没有列出")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="章末注释的插入、删除和检查")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("add"); p.add_argument("project"); p.add_argument("chapter"); p.add_argument("anchor"); p.add_argument("text")
     p = sub.add_parser("remove"); p.add_argument("project"); p.add_argument("chapter"); p.add_argument("number", type=int)
     p = sub.add_parser("lint"); p.add_argument("project"); p.add_argument("chapters", nargs="*")
+    p = sub.add_parser("errata"); p.add_argument("project"); p.add_argument("chapters", nargs="*")
     a = ap.parse_args()
-    return {"add": cmd_add, "remove": cmd_remove, "lint": cmd_lint}[a.cmd](a)
+    return {"add": cmd_add, "remove": cmd_remove, "lint": cmd_lint, "errata": cmd_errata}[a.cmd](a)
 
 
 if __name__ == "__main__":

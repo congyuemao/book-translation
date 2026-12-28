@@ -144,10 +144,11 @@ python <skill>/scripts/booktool.py status .
 | `epub2md.py` | EPUB 转全书 MD，带原书页码；回头逐词核对有没有丢字 | 1 | [source-md.md](references/source-md.md) |
 | `corpus.py` | 把在线文库抓到本地，按关键词检索中译原文 | 4 | [citation-audit.md](references/citation-audit.md) |
 | `polish_tool.py` | 英中逐段对照；按段提交改稿并校验；长句和翻译腔统计 | 5 | [polish.md](references/polish.md) |
-| `notes_tool.py` | 插注、删注（自动顺延注号和交叉引用），检查注释 | 3 起 | [translation.md](references/translation.md) |
+| `notes_tool.py` | 插注、删注（自动顺延注号和交叉引用），检查注释，列出阅读版看不到的译者说明 | 3 起 | [translation.md](references/translation.md) |
 | `diff_review.py` | 改动对照页（对比润色基线或 git 版本），给用户把关 | 5 起 | [polish.md](references/polish.md) |
 | `md_export.py` | 导出去掉标记的全书中文 MD，顺带做交付前文字扫描 | 6 | [assembly.md](references/assembly.md) |
-| `index_tool.py` | 按译本页码重做原书索引 | 6 | [assembly.md](references/assembly.md) |
+| `index_look.py` | 列出每个索引词条在原书各页的上下文，逐条人工看；把增删决定落成文件 | 6 | [assembly.md](references/assembly.md) |
+| `index_tool.py` | 按译本页码重做原书索引（先用上面那个看过） | 6 | [assembly.md](references/assembly.md) |
 | `pdf_sheet.py` | 把 PDF 的若干页拼成缩略图目视检查，并查整本是否被缩小 | 6 | [assembly.md](references/assembly.md) |
 | `cover_preview.mjs` | 封面、封底并排预览，不必整本合成 | 6 | [assembly.md](references/assembly.md) |
 | `halftone.py` | 把公有领域照片处理成半色调或多色调，给手搓封面用 | 6 | [assembly.md](references/assembly.md) |
