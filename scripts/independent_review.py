@@ -125,6 +125,11 @@ def chunk(entries, limit):
 
 def cmd_make(a, root, O):
     pj = root / "project.json"
+    if a.mode in ("recheck", "proof") and pj.exists():
+        done = {str(c).split("_")[0] for c in json.loads(pj.read_text(encoding="utf-8")).get("progress", {}).get("polished_chapters", [])}
+        left = [p.name.split("_")[0] for p in sorted((root / "source" / "chapters").glob("*.md")) if p.name.split("_")[0] not in done]
+        if left:
+            print(f"注意：这些篇目没有润色记录：{'、'.join(left)}。这一道要在润色之后做；没润色先做阶段 5，做过就补记 progress.polished_chapters")
     meta = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
     if a.mode == "recheck" and not a.rev:
         sys.exit("recheck 要加 --rev <改之前那次提交>")

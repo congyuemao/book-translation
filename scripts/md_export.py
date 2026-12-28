@@ -65,7 +65,7 @@ def main():
         if a.reading:
             out = out.split("\n## 注释与引用")[0]
             out = re.sub(r"⁠?\[\d+\]|【原文待核】", "", out)
-        out = re.sub(r"^<!--(?:b\d+[^>]*|file:[^>]*|p\.[^>]*)-->[ \t]*\n?", "", out, flags=re.M)
+        out = re.sub(r"^<!--(?:\s*(?:诗|落款)\s*|b\d+[^>]*|file:[^>]*|p\.[^>]*)-->[ \t]*\n?", "", out, flags=re.M)
         out = re.sub(r"<!--\s*原文[:：]\s*([^>]*?)\s*-->(（)?", lambda m: (m[2] or "") if a.reading and not show else f"（{m[1]}，" if m[2] else f"（{m[1]}）", out)
         out = re.sub(r"<!--\s*读者[^>]*-->", "", out)
         parts.append(out.strip())

@@ -1,6 +1,8 @@
 /* 书卷：素雅的传统书。段首缩进、楷体引文、宋体标题居中，讨论题加细框。
    running: header */
-:root{--ink:#22201c;--text:#24221f;--muted:#6f675c;--accent:#8c2f23;--line:#cbbfae;--kai:'KaiTi','STKaiti','Kaiti SC','AR PL UKai CN',serif}
+:root{--ink:#22201c;--text:#24221f;--muted:#6f675c;--accent:#8c2f23;--line:#cbbfae;--kai:KaiPunct,'KaiTi','STKaiti','Kaiti SC','AR PL UKai CN',serif}
+/* 楷体字库的数字、西文、标点很松散，改用宋体的，标点也才能挤压 */
+@font-face{font-family:KaiPunct;font-weight:200 900;src:local('Noto Serif SC'),local('Source Han Serif SC');unicode-range:U+0020-024F,U+2010-2027,U+3000-303F,U+FF00-FFEF}
 html{line-height:1.86}
 .chapter-body p{margin:0;text-indent:2em}
 .chapter-body li p,.chapter-body td p{text-indent:0}
@@ -19,7 +21,10 @@ h1,h2,h3{font-family:var(--serif)}
 .discussion li::before{content:'◇';color:var(--accent);position:absolute;left:0}
 .chapter-body h2{text-align:center;font-size:14pt;font-weight:750;margin:10mm 0 5mm}
 .chapter-body h3{font-size:11.5pt}
-.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:4mm 0 4mm 2em;padding:0;font-family:var(--kai);font-size:10.8pt}
+/* 引文：左右缩进相等，字号比正文小 */
+.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:4mm 2.2em;padding:0;font-family:var(--kai);font-size:9.75pt;line-height:1.75}
+.chapter-body blockquote em{font-family:LatinItalic,var(--serif)}
+.signature{font-family:var(--kai)}
 .chapter-body blockquote.quote-lines > p{display:block;border:none;padding:0;text-indent:2em}
 .chapter-body .quote-gap{display:none}
 .feature{break-before:page}
@@ -27,7 +32,9 @@ h1,h2,h3{font-family:var(--serif)}
 .feature-kicker{display:block;font:500 9.5pt/1.6 var(--kai);letter-spacing:.4em;color:var(--accent);margin-bottom:1mm}
 .source{font-family:var(--kai);font-size:9.5pt;text-align:right!important;text-indent:0!important;color:var(--muted);margin-top:3mm!important}
 .chapter-body p.figure{text-indent:0;margin:5mm 0 1.6mm}
-.chapter-body p.caption{font:400 9pt/1.6 var(--kai);text-indent:0;margin:0 auto 5mm}
+/* 图注：一行的居中，多行的两端对齐，不拆页 */
+.chapter-body p.figure{break-after:avoid}
+.chapter-body p.caption{font:400 9pt/1.6 var(--kai);text-indent:0;margin:0 auto 5mm;width:fit-content;max-width:100%;break-inside:avoid}
 .endnotes h2{text-align:center;border-top:.25mm solid var(--accent);letter-spacing:.4em}
 .toc-page h1{text-align:center;letter-spacing:.5em;font-family:var(--serif)}
 .toc-page li a{font-family:var(--serif);font-size:9.4pt;padding:1.05mm 0}

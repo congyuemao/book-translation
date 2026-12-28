@@ -6,8 +6,10 @@
 }
 *{box-sizing:border-box}
 html{color:var(--text);font-family:var(--serif);font-size:10.5pt;line-height:1.82}
-/* Chrome 157 起行尾标点默认压缩，句末“。）”这类会悬出版心，导致整本 PDF 被缩小；关掉压缩 */
-html{text-spacing-trim:space-all}
+/* 相邻标点挤压（“……。”、”，之间不空一大块）。Chrome 157 起行尾标点的空白半边会悬出版心，整本 PDF 会跟着被缩小，所以各层横向裁掉悬出的部分。
+   注意：字号不是整像素（0.75pt 的倍数）时，Chrome 不挤压中文引号 */
+html{text-spacing-trim:normal}
+.book-section,.chapter-body,.endnotes{overflow-x:clip}
 /* 带网址的段落和注释左对齐，免得长网址换行后上一行被两端对齐撑开 */
 .chapter-body p:has(a[href^="http"]),.endnotes li:has(a[href^="http"]){text-align:left}
 body{margin:0;background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -15,6 +17,9 @@ a{color:inherit;text-decoration:none}
 p{margin:0 0 .8em;text-align:justify;widows:2;orphans:2}
 h1,h2,h3,h4{font-family:var(--sans);font-weight:650;color:var(--ink);line-height:1.4;break-after:avoid}
 strong,b{font-weight:750}
+/* 中文不用假斜体：强调排楷体，西文书名用真斜体 */
+@font-face{font-family:LatinItalic;font-style:italic;src:local('Cambria Italic'),local('Georgia Italic'),local('Times New Roman Italic');unicode-range:U+0020-024F,U+2010-2013,U+2018-2019}
+em:lang(zh),i:lang(zh){font-family:LatinItalic,'KaiTi','STKaiti','Kaiti SC','AR PL UKai CN',serif;font-synthesis:none}
 @page{margin:18mm 17mm 19mm 19mm}
 
 .cover-page{page:cover;position:relative;overflow:hidden;break-after:page}
@@ -51,19 +56,26 @@ strong,b{font-weight:750}
 .chapter-body a:not(.note-ref){text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
 .chapter-body ol,.chapter-body ul{padding-left:1.7em}
 .chapter-body li{margin-bottom:.45em;overflow-wrap:anywhere}
-.chapter-body blockquote{margin:5mm 0;padding-left:5mm;border-left:.7mm solid var(--line)}
+/* 引文：左右缩进相等，字号比正文小 */
+.chapter-body blockquote{margin:5mm 5mm 5mm 0;padding-left:5mm;border-left:.7mm solid var(--line);font-size:9.75pt}
 /* 引文块左边的竖线逐行画：框跨页时，前一截会撑到页底，整框画线就会探下去；改成每行字各画一段，字排到哪里线就到哪里。
    分段的引文，段间的空当由 .quote-gap 接着画，整条线不断开（build_book.mjs 加这两个类名）；含列表、表格的引文块仍按整框画 */
 .chapter-body blockquote.quote-lines{border-left:none;padding-left:0;widows:1;orphans:1}
 .chapter-body blockquote.quote-lines > p{display:inline;margin:0;border-left:.7mm solid var(--line);padding:.15em 0 .82em 5mm;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .chapter-body .quote-gap{height:1.4em;margin:-.4em 0;border-left:.7mm solid var(--line)}
 .chapter-body table{border-collapse:collapse;width:100%;font-size:9pt}
+.chapter-body tr{break-inside:avoid}
 .chapter-body th,.chapter-body td{padding:2mm;border-bottom:.2mm solid var(--line)}
 .chapter-body img{max-width:100%;height:auto}
 .note-ref{font-family:var(--sans);font-size:.7em;font-weight:600;color:var(--accent);vertical-align:super;line-height:0;white-space:nowrap}
 .editor-note{font-family:var(--sans);font-size:.82em;color:#934b35}
 .section-break{text-align:center;color:var(--accent);margin:6mm 0}
-.endnotes{margin-top:10mm;font-size:8.4pt;line-height:1.68;color:#404b52}
+/* 参考文献（标题是“参考文献”“参考书目”的篇目，或 build.bibliography 指定的）：小字、左对齐、悬挂缩进 */
+.bibliography .chapter-body p{font-size:9pt;line-height:1.55;text-align:left;text-indent:-2em;padding-left:2em;margin:0 0 1.2mm}
+.endnotes{margin-top:10mm;font-size:8.25pt;line-height:1.68;color:#404b52}
+/* 注释和书目里西文多，撇号、单引号用西文字形，不占一个汉字宽 */
+@font-face{font-family:LatinQuote;src:local('Georgia'),local('Times New Roman');unicode-range:U+2018-2019}
+.endnotes,.bibliography .chapter-body{font-family:LatinQuote,var(--serif)}
 .endnotes h2{font-size:11pt;letter-spacing:.08em;padding-top:4mm;border-top:.5mm solid var(--ink);margin:0 0 4mm}
 .endnotes ol{padding-left:6mm;margin-top:0}
 .endnotes li{margin-bottom:2.1mm;text-align:justify;overflow-wrap:anywhere}

@@ -40,7 +40,7 @@ git clone https://github.com/congyuemao/book-translation.git ~/.codex/skills/boo
 - `scripts/epub2md.py`（EPUB 转 MD）、`scripts/polish_tool.py`（逐段润色）、`scripts/notes_tool.py`（插注删注）、`scripts/diff_review.py`（改动对照页）、`scripts/md_export.py`（导出全书 MD）、`scripts/corpus.py`（本地引文语料）：Python 3 标准库；`corpus.py pdf` 需要 `pypdf`。
 - `scripts/webget.py`、`scripts/wiki_lookup.py`（守规矩的联网查证）、`scripts/independent_review.py`（分份独立复核，默认调用本机的 Codex，可换别的命令）：Python 3 标准库。
 - `scripts/photo_match.py`（给黑白照片找彩色原片）、`scripts/image_text.py`（插图标语汉化）：`numpy`、`Pillow`。`scripts/scan_shrink.py`（压小扫描件）：`pymupdf`、`numpy`、`scipy`、`Pillow`。
-- `scripts/index_look.py`（索引逐条对照原书看）：Python 3 标准库。`scripts/index_tool.py`（重做索引）：`pypdf`。`scripts/pdf_sheet.py`（缩略图拼页）：`pypdfium2`、`Pillow`。`scripts/halftone.py`（封面照片网点化）：`numpy`、`Pillow`。`scripts/cover_preview.mjs`（封面预览）：`playwright` 和本机的 Chrome 或 Edge。
+- `scripts/index_look.py`（索引逐条对照原书看）：Python 3 标准库。`scripts/index_tool.py`（重做索引）：`pypdf`。`scripts/pdf_sheet.py`（缩略图拼页）：`pypdfium2`、`Pillow`。`scripts/layout_check.py`（版式体检）：`pymupdf`。`scripts/halftone.py`（封面照片网点化）：`numpy`、`Pillow`。`scripts/cover_preview.mjs`（封面预览）：`playwright` 和本机的 Chrome 或 Edge。
 - `scripts/ocr_cover.py`（扫描件转写查漏）：Python 3 标准库。`scripts/detext.py`（擦掉扫描图上的文字、补回底色，用于封面去字重排和地图汉化）：`numpy`、`Pillow`。
 - `assets/replica/`（复刻杂志、小册子原版式的排版器）：Python 的 `Pillow`、`fonttools`、`brotli`，Node 的 `playwright`，以及本机的 Chrome 或 Edge。用法见 [assets/replica/README.md](assets/replica/README.md)。
 

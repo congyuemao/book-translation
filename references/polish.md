@@ -155,7 +155,7 @@ python <skill>/scripts/independent_review.py table . --mode errors    # 逐条�
 python <skill>/scripts/independent_review.py apply . --mode errors
 ```
 
-顺序是 `errors`（错译）→ `polish`（长定语、照搬、错字）→ `recheck --rev <改前的提交>`（只看改过的段落）→ `proof`（只读中文）。先改对再改顺，免得一句改两遍。make 之前先把固定译名和有意的处理写进 `audit/review/known.md`。
+这几道复核都在润色之后做。顺序是 `errors`（错译）→ `polish`（长定语、照搬、错字）→ `recheck --rev <改前的提交>`（只看改过的段落）→ `proof`（只读中文）。先改对再改顺，免得一句改两遍。make 之前先把固定译名和有意的处理写进 `audit/review/known.md`。
 
 一本约 26 万字的韩文书这样过了三轮：错译提 215 条、采纳 183 条；润色提 1041 条、采纳 1018 条；改后复核提 87 条、采纳 68 条。几条教训：
 

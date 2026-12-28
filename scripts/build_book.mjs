@@ -301,11 +301,44 @@ function themedOpener(c, text, art) {
   const big = c.number ? `<span class="opener-big" aria-hidden="true" data-n="${escapeHtml(c.n)}"></span>` : '';
   return `<header class="chapter-opener${theme.openerPage && c.number ? ' opener-page' : ''}">${theme.name === 'yuanban' ? text : `<div class="opener-block">${big}${text}</div>`}${art}</header>`;
 }
+// 诗歌、落款：<!--诗--> 写在一首诗的前面，管到后面连着的引用行为止（中间隔着段落锚点、空行也算一首）；<!--落款--> 管后面一段。
+// 标记换成 span 交给 Markdown，渲染后再定成 blockquote.verse、p.signature
+function markStructure(raw) {
+  let verse = false;
+  return raw.replace(/^<!--\s*落款\s*-->[ \t]*\n(?:[ \t]*\n|<!--[^\n]*-->[ \t]*\n)*(?:> ?)?(?=\S)/gm, '<span class="signature-mark"></span>').split('\n').map(line => {
+    if (/^<!--\s*诗\s*-->\s*$/.test(line)) { verse = true; return ''; }
+    if (!verse || /^\s*(?:<!--.*-->\s*)?$/.test(line)) return line;
+    const m = line.match(/^>[ \t]?(.*?)\s*$/);
+    if (!m) { verse = false; return line; }
+    return m[1] ? `> <span class="verse-line">${m[1]}</span>  ` : '>';
+  }).join('\n');
+}
+function applyVerse(body) {
+  return body.replace(/<p><span class="signature-mark"><\/span>/g, '<p class="signature">')
+    .replace(/<blockquote[^>]*>((?:(?!<\/blockquote>)[\s\S])*?class="verse-line"(?:(?!<\/blockquote>)[\s\S])*)<\/blockquote>/g, (m, inner) => `<blockquote class="verse">${inner.replace(/<div class="quote-gap"><\/div>\s*/g, '')
+      // 行末的注号不占宽度，免得把这一行挤偏
+      .replace(/((?:\s*\u2060?<a class="note-ref"[^>]*>[^<]*<\/a>)+)(?=<\/span>(?:<br>|\s*<\/p>|\s*$))/g, '<span class="verse-notes">$1</span>')}</blockquote>`);
+}
+const isBibliography = c => (build.bibliography || []).some(p => c.file.startsWith(p)) || !english && !build.bibliography && /^(?:参考文献|参考书目|征引文献|引用书目)$/.test(c.shortTitle);
+const unmarkedVerse = [], unprintedCaptions = [];
+const visible = html => html.replace(/<[^>]*>/g, '').replace(/\s+/g, '');
+function lintStructure(body, c) {
+  for (const [, p] of body.matchAll(/<blockquote class="quote-lines">([\s\S]*?)<\/blockquote>/g)) {
+    const lines = p.split(/<br\s*\/?>/).map(visible).filter(Boolean);
+    if (lines.length >= 3 && lines.every(l => l.length <= 24)) unmarkedVerse.push(`${c.file}：${lines[0].slice(0, 14)}`);
+  }
+  for (const m of body.matchAll(/<p><img [^>]*alt="([^"]*)"[^>]*><\/p>(?:\s*<p>([\s\S]*?)<\/p>)?/g)) {
+    // 图下面有一段短文字的，那就是图注，[ ] 里只是图片描述；下面没有字，或者是一大段正文，才是图注没印出来
+    const alt = visible(m[1]), next = visible(m[2] || '');
+    if (!body.slice(0, m.index).trim()) continue; // 章首插图没有图注
+    if (alt.length >= 10 && (!next || next.length > 120) && !next.includes(alt.slice(0, 8))) unprintedCaptions.push(`${c.file}：${alt.slice(0, 16)}`);
+  }
+}
 function renderChapter(c) {
   const parts = c.body.split(NOTES_HEADING);
   if (parts.length > 2) throw new Error(`${c.file} 有多个注释区`);
   if (/(?:校注|译者注)[：:]/.test(parts[0])) throw new Error(`${c.file} 正文里还有校注，应移入章末注释`);
-  let prose = parts[0];
+  let prose = markStructure(parts[0]);
   let notesHtml = '';
   if (english) for (const m of prose.matchAll(/.{0,20}\[\d+\](?=[,.;:?!])/g)) markBeforePunct.push(`${c.file}：${m[0].trim()}`);
   if (reading) {
@@ -351,6 +384,8 @@ function renderChapter(c) {
   body = body.replace(/<\/blockquote>\s*<blockquote>/g, '');
   body = body.replace(/<blockquote>([\s\S]*?)<\/blockquote>/g, (m, inner) => /<(?!\/?(?:p|a|em|strong|br|span|del|code|sup|sub)\b)/.test(inner) ? m
     : `<blockquote class="quote-lines">${inner.replace(/<\/p>\s*<p>/g, '</p>\n<div class="quote-gap"></div>\n<p>')}</blockquote>`);
+  body = applyVerse(body);
+  lintStructure(body, c);
   if (!reading) body = body.replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
   body = body.replace(/<p>(?:✦|\*\s*\*\s*\*|\*\*\*)<\/p>/g, '<div class="section-break" aria-hidden="true">✦</div>');
   // 抽样记下正文段，供 PDF 回读比对
@@ -363,7 +398,7 @@ function renderChapter(c) {
   if (theme) ({ body, art } = applyStructure(body, c));
   body = dropCap(body, c);
   const opener = theme ? themedOpener(c, openerText, art) : `<header class="chapter-opener">${c.number ? `<span class="chapter-number">${escapeHtml(c.number)}</span>` : ''}<h1 id="title-${c.id}"><span class="chapter-title">${escapeHtml(c.shortTitle)}</span></h1><div class="opener-rule"></div></header>`;
-  return `<section id="${c.id}" class="book-section ${c.kind}">${opener}<div class="chapter-body">${body}</div>${notesHtml}</section>`;
+  return `<section id="${c.id}" class="book-section ${c.kind}${isBibliography(c) ? ' bibliography' : ''}">${opener}<div class="chapter-body">${body}</div>${notesHtml}</section>`;
 }
 const renderedChapters = chapters.map(renderChapter);
 
@@ -439,6 +474,10 @@ const editionSection = `<section class="edition-page" id="edition"><h1>${escapeH
 <p>${escapeHtml(english ? curly(build.edition_note || '') : build.edition_note || '')}</p>${pendingTotal ? `<p>${escapeHtml(defaultNote)}</p>` : ''}<p>${L.rights}</p></section>`;
 
 // 注释的链接样式放在 book.css 前面：项目里旧的 book.css 不用改也能用，想改样式照常覆盖
+const STRUCT_CSS = `.chapter-body blockquote.verse{border:none;padding:0;margin:5mm 0;line-height:1.9;break-inside:avoid}
+.chapter-body blockquote.verse > p{display:block;border:none;padding:0;margin:0;text-align:center;text-indent:0}
+.verse-notes{display:inline-block;width:0;white-space:nowrap}.verse em{font-family:inherit!important;font-style:normal}
+.chapter-body p.signature{text-align:right;text-indent:0;margin-top:3mm}.signature em{font-family:inherit!important;font-style:normal}`;
 const NOTE_CSS = `.src-name{font-size:.92em}.src-name:lang(ko){font-family:'Noto Serif KR','Source Han Serif K','Batang',var(--serif,serif)}.endnotes li{list-style:none}.note-num{display:inline-block;min-width:6mm;margin-left:-6mm;font-family:var(--sans,sans-serif);font-size:.9em;font-weight:600;color:var(--accent,#b44230)}
 .note-by{white-space:nowrap}.reading-note{margin-top:5mm;font-size:8.6pt;color:var(--muted,#666)}
 .xref{text-decoration:underline;text-decoration-thickness:.4px;text-underline-offset:2px}
@@ -468,7 +507,7 @@ function makeHtml(pageMap) {
       ? `#${c.id}{page:${c.id}}@page ${c.id}:left{${off}@bottom-left{content:counter(page) '${L.wide2}${head}';${runningStyle}}}@page ${c.id}:right{${off}@bottom-right{content:'${name}${L.wide2}' counter(page);${runningStyle}}}`
       : `#${c.id}{page:${c.id}}@page ${c.id}:left{@top-center{content:''}@top-left{content:'${head}';${runningStyle}}}@page ${c.id}:right{@top-center{content:''}@top-right{content:'${name}';${runningStyle}}}`;
   }).join('\n') : '');
-  return `<!doctype html><html lang="${L.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${css}\n${pageCss}\n${themeCss}${DROP_CSS}</style></head><body class="${reading ? 'edition-reading' : 'edition-full'}"><main id="book">
+  return `<!doctype html><html lang="${L.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${fontCss}\n${NOTE_CSS}\n${STRUCT_CSS}\n${css}\n${pageCss}\n${themeCss}${DROP_CSS}</style></head><body class="${reading ? 'edition-reading' : 'edition-full'}"><main id="book">
 ${coverSection}${reading ? '' : editionSection}
 <section class="toc-page" id="book-toc"><h1>${L.contents}</h1><ol>${toc}</ol>${reading && build.reading_note ? `<p class="reading-note">${escapeHtml(english ? curly(build.reading_note) : build.reading_note)}</p>` : ''}</section>
 ${renderedChapters.join('\n')}
@@ -593,6 +632,11 @@ try {
   if (unlinkedFeatures.length) warnings.push(`► 后面的篇名和本章标题对不上，没加链接：${unlinkedFeatures.join('；')}`);
   if (report.staleIndexLinks) warnings.push(`索引里有 ${report.staleIndexLinks} 个页码超出末页，是旧页码：重新算一遍索引再出书`);
   if (dropMissed.length) warnings.push(`这些篇目开头不是以字母起头的普通段落，首字没有放大：${dropMissed.join('、')}`);
+  if (unprintedCaptions.length) warnings.push(`这些图注写在 ![…] 里，不会印出来，图下面那段还会被当成图注排成小字。图注要另起一段写在图的下面：${unprintedCaptions.slice(0, 10).join('；')}`);
+  if (unmarkedVerse.length) warnings.push(`这些引文像诗歌，没有标 <!--诗-->，会按普通引文排（首行缩进、不居中）：${unmarkedVerse.slice(0, 10).join('；')}`);
+  const polished = (project.progress?.polished_chapters || []).map(p => String(p).split('_')[0]);
+  const unpolished = chapters.filter(c => c.kind === 'chapter' && !polished.includes(c.file.split('_')[0])).map(c => c.file.split('_')[0]);
+  if (unpolished.length) warnings.push(`project.json 里没有这些章的润色记录（progress.polished_chapters）：${unpolished.join('、')}。没润色就先补做阶段 5，做过就补记`);
   if (backKind === 'none') warnings.push('没有封底（cover/back.html 或 cover/back.png）');
   if (markBeforePunct.length) warnings.push(`英文注号应放在逗号、句号后面，这些放在了前面：${markBeforePunct.slice(0, 10).join('；')}`);
   if (noteCrossRefs.length) warnings.push(`阅读版去掉了注释和译者说明，这些地方还在提到它们，请改写：${noteCrossRefs.slice(0, 10).join('；')}`);

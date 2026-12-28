@@ -21,7 +21,7 @@
 .feature-index h3{display:block}
 .feature-index li a{text-decoration:none!important}
 .chapter-body h2{font-size:14pt;font-weight:600;margin:9mm 0 5mm}
-.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:6mm 0 6mm 4mm;padding:0;font-size:9.4pt}
+.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:6mm 4mm;padding:0;font-size:9.4pt}
 .chapter-body blockquote.quote-lines > p{display:block;border:none;padding:0;text-indent:0}
 .chapter-body .quote-gap{height:.6em;border:none;margin:0}
 .feature{break-before:page}

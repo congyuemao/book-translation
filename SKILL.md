@@ -113,6 +113,8 @@ python <skill>/scripts/booktool.py init 项目目录 --title "原书名" --title
 python <skill>/scripts/booktool.py status .
 ```
 
+**各阶段按顺序做，润色是单独一步。** 初译时写得再顺，也不能当成润色做过；初译完先润色，再做独立复核。进下一阶段前先看上一阶段的产物在不在（润色看 `polish/` 有没有基线、`polished_chapters` 填了没有），有凭据才在任务清单上标完成。没填时，`status`、复核和合成脚本都会提醒。
+
 然后读 `project.json` 和 `logs/decisions.md`，再继续。每完成一章就更新 `project.json` 的 `progress`：`translated_chapters`、`polished_chapters` 填章节文件名前缀（如 `"03"`），`next` 写一句下一步。把这章定下的处理方式（比如某个笑话的改写）记入 `logs/decisions.md`。
 
 ## 脚本一览
@@ -149,6 +151,7 @@ python <skill>/scripts/booktool.py status .
 | `md_export.py` | 导出去掉标记的全书中文 MD，顺带做交付前文字扫描 | 6 | [assembly.md](references/assembly.md) |
 | `index_look.py` | 列出每个索引词条在原书各页的上下文，逐条人工看；把增删决定落成文件 | 6 | [assembly.md](references/assembly.md) |
 | `index_tool.py` | 按译本页码重做原书索引（先用上面那个看过） | 6 | [assembly.md](references/assembly.md) |
+| `layout_check.py` | 版式体检：引文对称和字号、诗歌居中、假斜体、页底标题、图前留白、超出版心 | 6 | [assembly.md](references/assembly.md) |
 | `pdf_sheet.py` | 把 PDF 的若干页拼成缩略图目视检查，并查整本是否被缩小 | 6 | [assembly.md](references/assembly.md) |
 | `cover_preview.mjs` | 封面、封底并排预览，不必整本合成 | 6 | [assembly.md](references/assembly.md) |
 | `halftone.py` | 把公有领域照片处理成半色调或多色调，给手搓封面用 | 6 | [assembly.md](references/assembly.md) |

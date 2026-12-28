@@ -23,7 +23,8 @@
 .discussion li::before{content:counter(q);position:absolute;left:0;top:-.4mm;font:900 13pt/1.4 var(--sans);color:var(--accent)}
 .chapter-body h2{font-size:16pt;font-weight:900;margin:10mm 0 4mm;padding-left:4mm;border-left:2mm solid var(--accent)}
 .chapter-body h3{font-size:12pt;font-weight:800;color:var(--accent)}
-.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:5mm 0;padding:0 0 0 6mm}
+.chapter-body blockquote,.chapter-body blockquote.quote-lines{border:none;margin:5mm 0;padding:0 9mm 0 6mm}
+.chapter-body blockquote.verse{font-family:var(--sans);font-size:9.75pt}
 .chapter-body blockquote.quote-lines > p{border-left:1.2mm solid var(--accent);font-family:var(--sans);font-size:9.6pt}
 .chapter-body .quote-gap{border-left:1.2mm solid var(--accent)}
 .feature{break-before:page}
