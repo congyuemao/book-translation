@@ -3,11 +3,12 @@
 ## 合成前检查
 
 ```bash
-python <skill>/scripts/booktool.py check .
+python <skill>/scripts/booktool.py check . --final
 python <skill>/scripts/booktool.py audit-check . --final
+python <skill>/scripts/booktool.py gaps .          # 没译的章段、没做的独立复核；合成时也会列进 warnings
 ```
 
-`build_book.mjs` 还会自己卡几项：每章必须有且只有一个一级标题；注释号要能对上；正文不能残留"校注：""译者注："；`【原文待核】` 的数量要和台账一致；渲染后的正文和注释里不能残留星号。
+`build_book.mjs` 还会自己卡几项：每章必须有且只有一个一级标题；注释号要能对上；正文不能残留"校注：""译者注："；`【原文待核】` 的数量要和台账一致（译者说明里解释这个标记的不算）；渲染后的正文和注释里不能残留星号。
 
 **星号残留**多半是强调的闭合符号前有中文标点、后面又紧跟文字：`**一、巴贝夫。**最早` 要写成 `**一、巴贝夫**。最早`（写法约定见 [translation.md](translation.md)）。`check` 按 marked 的规则逐段预查，报出段落位置和改法；合成时 `validation.json` 的 `problems` 再按真实渲染结果逐条列出文件名和前后文字，完整清单在 `markdownResidue`。闭合符号前的。？！可以让脚本挪，会逐条打印改了什么，改完再合成：
 
@@ -88,6 +89,7 @@ python <skill>/scripts/index_look.py apply . --index source/index/raw.tsv --deci
 `index_tool.py` 用于英文等拉丁文字的原书（它读 `source/chapters/<前缀>_index.md`，看过之后把决定改进这个文件）；原文是中日韩语的要自己写，见下文“两版页码不同的索引”。前提是原文锚点带原书页码（`<!--b014 p.95-->`；EPUB 用 `epub2md.py` 转就会带上）。步骤：
 
 1. 把原书索引整理成 `source/chapters/<前缀>_index.md`，每个词条一段：`Head: 12, 45–47`；有子条目的写成 `Head: sub one: 12; sub two: 30`；参见写成 `Head: see Other`。
+   同时建 `zh/<前缀>_index.md`，只写第一段（和原文同号的锚点，加一行 `# 索引`），其余由脚本填。这个文件要在第 3 步第一次合成之前就有，不然目录会多出一行，页码跟着变。
 2. 建词条译名表 `glossary/index_terms.tsv`（表头 `anchor`、`source`、`zh`），译名同术语表一致；有子条目的，`source` 和 `zh` 都用分号分开，第一项是主条目。原书索引排版出错、一段挤了两个词条的，写进 `glossary/index_overrides.json`（格式见脚本开头）。
 3. 先合成完整版，再按译本页码换算，写回 `zh/<前缀>_index.md`，然后再合成两版：
 
@@ -277,7 +279,7 @@ python -m pip install -r <skill>/scripts/requirements.txt
 
 环境变量：`BROWSER_PATH`（浏览器路径）、`PYTHON`（Python 路径）、`NODE_PATH`、`CODEX_RUNTIME_DIR`（Codex 运行环境目录）、`BOOK_FONT_DIR`（字体目录）。实际用了哪份依赖记录在 `validation.json` 的 `environment`。
 
-输出到 `build/`：每个版本一份 PDF、一份单文件 HTML 和一个校验文件（`validation.json`、`validation_阅读版.json`）。**两个校验文件都要通过。** 只用 `--full` 或 `--reading` 调试之后，交付前要再跑一遍默认命令。
+输出到 `build/`：每个版本一份 PDF、一份单文件 HTML 和一个校验文件（`validation.json`、`validation_阅读版.json`）。**两个校验文件都要通过。** 出书以后又改过译稿的，`booktool.py status` 会指出哪一份 PDF 是旧的。 只用 `--full` 或 `--reading` 调试之后，交付前要再跑一遍默认命令。
 
 **阅读版的注意事项：**
 

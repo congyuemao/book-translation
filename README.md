@@ -32,6 +32,13 @@ git clone https://github.com/congyuemao/book-translation.git ~/.codex/skills/boo
 
 然后直接说“帮我把这本书翻成中文，做成 PDF”，或者只要其中一段，比如“把这份译稿润色一下”“把这些章节合成 PDF”。
 
+## 测试
+
+```bash
+python -m unittest discover -s tests -p test_workflow.py        # 流程脚本，只用标准库
+python -m unittest discover -s tests -p test_layout_check.py    # 版式体检，需要 pymupdf
+```
+
 ## 依赖
 
 - `scripts/booktool.py`（校验、台账、进度）：Python 3 标准库。其中 `inspect` 需要 `pypdf`。

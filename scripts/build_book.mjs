@@ -199,14 +199,20 @@ const chapters = chapterFiles.map((file, index) => {
   };
 });
 
+// 译者自己写的说明页：标题要完全相同才算，作者自己的“读者说明”等不受影响。booktool.py 里有同一份清单
+const TRANSLATOR_TITLE = /^(译者(说明|前言|序|序言|的话|附记|后记|导言|按语)|译后记|译序|译本说明|翻译说明|校译说明|校注说明|校者说明)$/;
+const byTranslator = c => TRANSLATOR_TITLE.test(c.title);
+
 // ---------- 与台账核对 ----------
-const pendingTotal = chapters.reduce((n, c) => n + c.body.split(PENDING).length - 1, 0);
+// 译者说明里解释【原文待核】是什么意思，不算待核
+const translatorFiles = new Set(chapters.filter(byTranslator).map(c => c.file));
+const pendingTotal = chapters.filter(c => !byTranslator(c)).reduce((n, c) => n + c.body.split(PENDING).length - 1, 0);
 const ledgerPath = path.join(root, 'audit/citations.json');
 let audit = null;
 if (fs.existsSync(ledgerPath)) {
   const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8').replace(/^﻿/, ''));
   const records = ledger.records || [];
-  const expected = records.reduce((n, r) => n + (['partial', 'searched_unresolved'].includes(r.status) || (r.status === 'not_reviewed' && r.has_marker) ? (r.markers ?? 1) : 0), 0);
+  const expected = records.filter(r => !translatorFiles.has(r.file)).reduce((n, r) => n + (['partial', 'searched_unresolved'].includes(r.status) || (r.status === 'not_reviewed' && r.has_marker) ? (r.markers ?? 1) : 0), 0);
   if (records.length && expected !== pendingTotal) throw new Error(`台账应有 ${expected} 处待核，正文有 ${pendingTotal} 处。先运行 audit-check。`);
   const counts = {};
   for (const r of records) counts[r.status] = (counts[r.status] || 0) + 1;
@@ -214,14 +220,13 @@ if (fs.existsSync(ledgerPath)) {
 }
 
 // ---------- 阅读版去掉译者写的说明 ----------
-// 标题要完全相同才算，作者自己的“读者说明”等不受影响。其他文件写进 build.reading_exclude（文件名前缀或标题）。
-const TRANSLATOR_TITLE = /^(译者(说明|前言|序|序言|的话|附记|后记|导言|按语)|译后记|译序|译本说明|翻译说明|校译说明|校注说明|校者说明)$/;
+// 译者说明见上面的 byTranslator。其他文件写进 build.reading_exclude（文件名前缀或标题）。
 const readingExcluded = [];
 if (reading) {
   const extra = build.reading_exclude || [];
   for (let i = chapters.length - 1; i >= 0; i--) {
     const c = chapters[i];
-    if (TRANSLATOR_TITLE.test(c.title) || extra.some(x => c.file.startsWith(x) || c.title === x)) {
+    if (byTranslator(c) || extra.some(x => c.file.startsWith(x) || c.title === x)) {
       readingExcluded.unshift(c.file);
       chapters.splice(i, 1);
     }
@@ -345,9 +350,10 @@ function renderChapter(c) {
     // 阅读版只留标了 <!--读者--> 的注释（或用 <!--读者：替代文字--> 给出阅读版的说法），按出现顺序重新编号；其余注号删去。
     const keep = new Map();
     if (parts.length === 2) {
-      for (const m of parts[1].matchAll(/^(\d+)\.\s+(.*)$/gm)) {
+      // 一条注释可以有好几行、好几段，<!--读者--> 写在最末尾；只看第一行会把整条漏掉
+      for (const m of parts[1].matchAll(/^(\d+)\.\s+([\s\S]*?)(?=^\d+\.\s|(?![\s\S]))/gm)) {
         const alt = m[2].match(/<!--\s*读者[:：]\s*([\s\S]*?)-->/);
-        if (alt || /<!--\s*读者\s*-->/.test(m[2])) keep.set(m[1], (alt ? alt[1] : m[2]).replace(/<!--[\s\S]*?-->/g, '').trim());
+        if (alt || /<!--\s*读者\s*-->/.test(m[2])) keep.set(m[1], (alt ? alt[1] : m[2]).replace(/<!--[\s\S]*?-->/g, '').trim().replace(/\n[ \t]*\n\s*/g, '<br>').replace(/\n[ \t]+/g, '\n'));
       }
     }
     for (const pattern of build.reading_strip || []) prose = prose.replace(new RegExp(pattern, 'g'), '');
@@ -360,12 +366,14 @@ function renderChapter(c) {
     }).replaceAll(PENDING, '');
     if (kept.length) notesHtml = `<section class="endnotes" aria-label="${L.notes}"><h2>${L.notes}</h2><ol>${kept.map((t, i) => `<li id="note-${c.id}-${i + 1}">${backNumber(c.id, i + 1)}${linkChapters(md(t, c.file, '注释', true))}</li>`).join('')}</ol></section>`;
     for (const m of prose.matchAll(english ? /\bsee notes? \d+|\bnote \d+ (?:above|below)/gi : /[见参]注\s*\d+|注释\s*\d+|第\s*\d+\s*条注|译者说明|校注/g)) noteCrossRefs.push(`${c.file}：${m[0]}`);
+    // 留下来的读者注释重新编了号，里面的“见注12”“同注5”也会指错
+    for (const t of kept) for (const m of t.matchAll(english ? /\bnotes? \d+/gi : /(?:[见参同]注|注释)\s*\d+|^同上/g)) noteCrossRefs.push(`${c.file}（读者注释）：${m[0]}`);
   } else {
     prose = prose.replace(NOTE_REF, (match, a, b) => `\u2060<a class="note-ref" id="ref-${c.id}-${a || b}" href="#note-${c.id}-${a || b}">[${a || b}]</a>`);
     if (parts.length === 2) {
       let i = 0;
-      const notes = linkChapters(md(parts[1], c.file, '注释')).replace(/<li>(<p>)?/g, (m, p = '') => `<li id="note-${c.id}-${++i}">${p}${backNumber(c.id, i)}`)
-        .replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
+      let notes = linkChapters(md(parts[1], c.file, '注释')).replace(/<li>(<p>)?/g, (m, p = '') => `<li id="note-${c.id}-${++i}">${p}${backNumber(c.id, i)}`);
+      if (!byTranslator(c)) notes = notes.replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
       notesHtml = `<section class="endnotes" aria-label="${L.notesFull}"><h2>${L.notesFull}</h2>${notes}</section>`;
     }
   }
@@ -386,7 +394,7 @@ function renderChapter(c) {
     : `<blockquote class="quote-lines">${inner.replace(/<\/p>\s*<p>/g, '</p>\n<div class="quote-gap"></div>\n<p>')}</blockquote>`);
   body = applyVerse(body);
   lintStructure(body, c);
-  if (!reading) body = body.replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
+  if (!reading && !byTranslator(c)) body = body.replaceAll(PENDING, `<span class="editor-note">${PENDING}</span>`);
   body = body.replace(/<p>(?:✦|\*\s*\*\s*\*|\*\*\*)<\/p>/g, '<div class="section-break" aria-hidden="true">✦</div>');
   // 抽样记下正文段，供 PDF 回读比对
   const plain = [...body.matchAll(/<p>(.*?)<\/p>/gs)].map(m => m[1].replace(/<[^>]+>/g, '').replace(/\u2060/g, '').replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'")).filter(t => t.length >= 6);
@@ -530,7 +538,7 @@ function fontFaces() {
   const sources = [['BookSerif', findFont(['NotoSerifSC-VF.ttf', 'NotoSerifSC[wght].ttf', 'NotoSerifSC-Regular.ttf']), '200 900'],
     ['BookSans', findFont(['NotoSansSC-VF.ttf', 'NotoSansSC[wght].ttf', 'NotoSansSC-Regular.ttf']), '100 900']];
   if (sources.some(s => !s[1])) { fontNote.reason = '找不到 Noto Serif SC / Noto Sans SC'; return ''; }
-  const text = [...new Set([target.title, target.subtitle, target.author, project.title_source, project.author_source, build.edition_note, build.running_head, defaultNote,
+  const text = [...new Set([target.title, target.subtitle, target.author, project.title_source, project.author_source, build.edition_note, build.running_head, build.reading_note, ...Object.values(build.running_titles || {}), defaultNote,
     english ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,:;()[]' + Object.values(L).filter(v => typeof v === 'string').join('') : '封面目录原书版权归原作者及权利方所有注释与引用第章阅读版0123456789.', ...chapters.map(c => c.title + c.body), coverKind === 'html' ? coverSection : '', backKind === 'html' ? backSection : ''].filter(Boolean).join(''))].join('');
   const key = createHash('sha256').update(text).digest('hex').slice(0, 16);
   const textPath = path.join(tempDir, `chars-${key}.txt`);
@@ -634,9 +642,14 @@ try {
   if (dropMissed.length) warnings.push(`这些篇目开头不是以字母起头的普通段落，首字没有放大：${dropMissed.join('、')}`);
   if (unprintedCaptions.length) warnings.push(`这些图注写在 ![…] 里，不会印出来，图下面那段还会被当成图注排成小字。图注要另起一段写在图的下面：${unprintedCaptions.slice(0, 10).join('；')}`);
   if (unmarkedVerse.length) warnings.push(`这些引文像诗歌，没有标 <!--诗-->，会按普通引文排（首行缩进、不居中）：${unmarkedVerse.slice(0, 10).join('；')}`);
-  const polished = (project.progress?.polished_chapters || []).map(p => String(p).split('_')[0]);
+  const polished = (project.progress?.polished_chapters || []).map(p => String(p).split('_')[0].padStart(2, '0'));
   const unpolished = chapters.filter(c => c.kind === 'chapter' && !polished.includes(c.file.split('_')[0])).map(c => c.file.split('_')[0]);
   if (unpolished.length) warnings.push(`project.json 里没有这些章的润色记录（progress.polished_chapters）：${unpolished.join('、')}。没润色就先补做阶段 5，做过就补记`);
+  // 没译的章段、没做的独立复核：书照出，但要写在校验结果里，交付时说明
+  if (!sample && !english) {
+    const gaps = spawnSync(python[0], [...python.slice(1), path.join(scriptDir, 'booktool.py'), 'gaps', root], { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    warnings.push(...(gaps.status === 0 ? gaps.stdout.split(/\r?\n/).filter(Boolean) : [`没查成译文是否齐全、复核是否做过：${(gaps.stderr || '').slice(-200)}`]));
+  }
   if (backKind === 'none') warnings.push('没有封底（cover/back.html 或 cover/back.png）');
   if (markBeforePunct.length) warnings.push(`英文注号应放在逗号、句号后面，这些放在了前面：${markBeforePunct.slice(0, 10).join('；')}`);
   if (noteCrossRefs.length) warnings.push(`阅读版去掉了注释和译者说明，这些地方还在提到它们，请改写：${noteCrossRefs.slice(0, 10).join('；')}`);

@@ -82,6 +82,32 @@ class Report:
         return 1 if self.errors else 0
 
 
+# 译者自己写的说明页：阅读版去掉，里面提到的【原文待核】只是解释，不算待核标记。build_book.mjs 里有同一份清单
+TRANSLATOR_TITLE_RE = re.compile(r"(译者(说明|前言|序|序言|的话|附记|后记|导言|按语)|译后记|译序|译本说明|翻译说明|校译说明|校注说明|校者说明)")
+# 原书索引默认不翻（页码会变），没有译文也不算漏译
+INDEX_TITLE_RE = re.compile(r"(?:(?:general|subject|name|author)\s+)?index(?:\s+of\s+(?:names|subjects|persons|places))?"
+                            r"|索引|찾아보기|색인|(?:sach|personen|namen)?register", re.I)
+
+
+def h1_title(text):
+    m = re.search(r"^#\s+(\S.*?)\s*$", text, re.M)
+    return m.group(1) if m else ""
+
+
+def is_translator_page(text):
+    return bool(TRANSLATOR_TITLE_RE.fullmatch(h1_title(text)))
+
+
+def count_pending(text):
+    return 0 if is_translator_page(text) else text.count(PENDING)
+
+
+def untranslated_on_purpose(project, path):
+    """不打算翻的原文：project.json 的 skip_chapters 里写了前缀的（广告页、订阅页等），以及原书索引。"""
+    return any(path.name.startswith(str(x)) for x in project.get("skip_chapters") or []) or \
+        bool(INDEX_TITLE_RE.fullmatch(h1_title(read_text(path))))
+
+
 def read_text(path):
     return Path(path).read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
 
@@ -123,15 +149,18 @@ def parse_chapter(text):
     """按锚点切块。返回块（id→正文）、页码、注释。"""
     body, notes_text = split_notes(text)
     anchors = list(ANCHOR_RE.finditer(body))
-    blocks, pages = OrderedDict(), {}
+    blocks, pages, duplicates = OrderedDict(), {}, []
     for i, anchor in enumerate(anchors):
         end = anchors[i + 1].start() if i + 1 < len(anchors) else len(body)
         key = anchor.group(1)
+        if key in blocks:
+            duplicates.append(key)          # 后一段会盖掉前一段，校验时要报出来
         blocks[key] = body[anchor.end():end].strip()
         if anchor.group(2):
             pages[key] = anchor.group(2)
     head = body[:anchors[0].start()].strip() if anchors else body.strip()
-    return {"blocks": blocks, "pages": pages, "notes": parse_notes(notes_text), "head": head, "body": body}
+    return {"blocks": blocks, "pages": pages, "notes": parse_notes(notes_text), "head": head, "body": body,
+            "duplicates": duplicates}
 
 
 def blocks_or_paragraphs(chapter):
@@ -272,7 +301,26 @@ def load_glossary(path):
     if not Path(path).exists():
         return []
     with open(path, encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
+        rows = list(csv.DictReader(handle))
+    for row in rows:                        # 少写了几个逗号的行，缺的列是 None，当空串用
+        for key in row:
+            if row[key] is None:
+                row[key] = ""
+    return rows
+
+
+def forbidden_hits(text, row):
+    """这一行禁用的译法里，text 实际用到的。禁用写法只是正确译名的一部分时（“民族权力机构”在“巴勒斯坦民族权力机构”里）不算。"""
+    hits = []
+    good = sorted([w for w in [row.get("zh", "")] + split_alt(row.get("aliases_zh")) if w], key=len, reverse=True)
+    for term in split_alt(row.get("forbidden_zh")):
+        rest = text
+        for word in good:
+            if term in word and term != word:
+                rest = rest.replace(word, "\n")
+        if term in rest:
+            hits.append(term)
+    return hits
 
 
 PROPER_TYPES = {"person", "place", "org", "work", "event"}
@@ -313,8 +361,8 @@ def cmd_init(args):
         "title_source": args.title, "title_zh": args.title_zh or "", "subtitle_source": "", "subtitle_zh": "",
         "author_source": args.author or "",
         "author_zh": "", "source_lang": args.source_lang, "target_lang": "zh-CN", "genre": args.genre,
-        "edition": "", "user_preferences": [], "editorial_rules": [],
-        "progress": {"stage": "source", "translated_chapters": [], "polished_chapters": [], "next": ""},
+        "edition": "", "user_preferences": [], "editorial_rules": [], "skip_chapters": [],
+        "progress": {"stage": "source", "translated_chapters": [], "polished_chapters": [], "reviews": {}, "next": ""},
         "build": {"running_head": args.title_zh or args.title, "page_width_mm": 160, "page_height_mm": 230,
                   "edition_note": "", "reading_exclude": [], "output_name": args.title_zh or args.title},
     })
@@ -333,7 +381,7 @@ def cmd_init(args):
         "核实要有至少两个独立可靠来源，写明 URL；查不到的标“待用户定”，不要自行删改。\n\n"
         "| 编号 | 位置（章 段） | 原书说法 | 疑点 | 状态 | 依据 |\n"
         "| --- | --- | --- | --- | --- | --- |\n", encoding="utf-8", newline="\n")
-    (root / ".gitignore").write_text("build/\nnode_modules/\n__pycache__/\n", encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text("build/\nnode_modules/\n__pycache__/\n_corpus/\nsource/web_cache/\nglossary/.web/\n*.lock\n", encoding="utf-8", newline="\n")
     (root / ".gitattributes").write_text(
         "*.md text eol=lf\n*.csv text eol=lf\n*.json text eol=lf\n*.pdf binary\n"
         "source/original/** -text\naudit/sources/** -text\n", encoding="utf-8", newline="\n")
@@ -428,6 +476,14 @@ def cmd_split(args):
         m = PAGE_RE.match(l.strip())
         if m:
             page = m.group(1)
+    previous = chapter_files(out)
+    if previous:                            # 标题改过时文件名会变，旧文件留在原处就成了多出来的章
+        backup = out.with_name(f"{out.name}_old-{datetime.now():%Y%m%d-%H%M%S}")
+        backup.mkdir()
+        for path in previous:
+            path.replace(backup / path.name)
+        print(f"原来的 {len(previous)} 章已挪到 {backup}。锚点编号可能变了，已有的译文要重新对一遍。")
+    width = max(2, len(str(len(heads))))    # 超过 99 章时用三位数，免得 100 排到 11 前面
     written = []
     for number, start in enumerate(heads, 1):
         end = heads[number] if number < len(heads) else len(lines)
@@ -449,7 +505,7 @@ def cmd_split(args):
             clean = "\n".join(l for l in notes.split("\n") if not PAGE_RE.match(l.strip()))
             content += f"\n{match.group(0)}\n{clean.rstrip()}\n"
         title = lines[start].lstrip("#").strip()
-        name = f"{number:02d}_{slugify(title)}.md"
+        name = f"{number:0{width}d}_{slugify(title)}.md"
         (out / name).write_text(content, encoding="utf-8", newline="\n")
         written.append((name, len(blocks)))
     for name, count in written:
@@ -472,6 +528,8 @@ def cmd_source_check(args):
         if not chapter["blocks"]:
             report.error(where, "没有锚点，先运行 split")
             continue
+        for key in chapter["duplicates"]:
+            report.error(f"{where} b{key}", "锚点重复，后一段会盖掉前一段")
         keys = list(chapter["blocks"])
         for i, key in enumerate(keys):
             block = chapter["blocks"][key]
@@ -558,9 +616,16 @@ def check_glossary(path, source_lang, report):
     if not Path(path).exists():
         report.error(str(path), "文件不存在")
         return rows
-    if rows and (missing := [c for c in GLOSSARY_COLUMNS if c not in rows[0]]):
+    if not rows:
+        return rows
+    if missing := [c for c in GLOSSARY_COLUMNS if c not in rows[0]]:
         report.error(str(path), "缺少列：" + ", ".join(missing))
         return rows
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        for cells in (reader := csv.reader(handle)):
+            if cells and len(cells) != len(GLOSSARY_COLUMNS):
+                target = report.error if len(cells) > len(GLOSSARY_COLUMNS) else report.warn
+                target(f"第 {reader.line_num} 行", f"列数不对（{len(cells)} 列，应为 {len(GLOSSARY_COLUMNS)} 列），多半是少写或多写了逗号：{','.join(cells)[:50]}")
     seen, by_zh = {}, {}
     for number, row in enumerate(rows, 2):
         where = f"第 {number} 行"
@@ -627,8 +692,13 @@ def check_chapter(path, zh_path, glossary, source_lang, report):
     shared_zh = [k for k in zh_keys if k in source["blocks"]]
     if shared_src != shared_zh:
         report.error(where, "段落顺序和原文不一致")
-    if len(zh_keys) != len(set(zh_keys)):
-        report.error(where, "锚点重复")
+    for key in zh["duplicates"]:
+        report.error(f"{where} b{key}", "锚点重复，后一段会盖掉前一段")
+    for key in source["duplicates"]:
+        report.error(f"{where} b{key}", "原文锚点重复")
+    notes_head = NOTES_RE.search(text)
+    if notes_head and notes_head.group(1) != "注释与引用":
+        report.error(where, f"注释区标题要写成“## 注释与引用”，现在是“{notes_head.group(0).strip()}”，合成脚本和注释脚本认不出来")
     if zh["head"]:
         report.warn(where, f"第一个锚点之前还有文字：{zh['head'][:40]}")
     h1 = re.findall(r"^#\s+\S.*$", zh["body"], re.M)
@@ -642,13 +712,9 @@ def check_chapter(path, zh_path, glossary, source_lang, report):
             ratios[key] = units(zh["blocks"][key]) / size
     median = statistics.median(ratios.values()) if ratios else None
 
-    forbidden = []
     for row in glossary:
-        for term in split_alt(row.get("forbidden_zh")):
-            forbidden.append((term, row.get("zh", "")))
-    for term, preferred in forbidden:
-        if term in text:
-            report.error(where, f"用了禁用译法“{term}”，应为“{preferred}”")
+        for term in forbidden_hits(text, row):
+            report.error(where, f"用了禁用译法“{term}”，应为“{row.get('zh', '')}”")
 
     terms = []
     nocomment = lambda s: re.sub(r"<!--.*?-->", "", s, flags=re.S)   # 图片描述等注释不参与比对
@@ -734,11 +800,11 @@ def cmd_check(args):
     if not sources:
         print("没有匹配的原文章节。", file=sys.stderr)
         return 2
-    done, todo, han = 0, [], 0
+    done, todo, skipped, han = 0, [], [], 0
     for path in sources:
         zh_path = root / "zh" / path.name
         if not zh_path.exists():
-            todo.append(path.name)
+            (skipped if untranslated_on_purpose(project, path) else todo).append(path.name)
             continue
         check_chapter(path, zh_path, glossary, project.get("source_lang", "en"), report)
         han += len(HAN_RE.findall(read_text(zh_path)))
@@ -746,8 +812,11 @@ def cmd_check(args):
     print(f"已译 {done} / {len(sources)} 章，共 {han} 个汉字。")
     if todo:
         print("未译：" + ", ".join(todo[:12]) + (" ……" if len(todo) > 12 else ""))
-        if args.chapter:
-            report.error(args.chapter, "这一章还没有译文")
+        if args.chapter or args.final:
+            for name in todo:
+                report.error(name, "这一章还没有译文（确定不翻的，把文件名前缀写进 project.json 的 skip_chapters）")
+    if skipped:
+        print("按设定不翻（索引或 skip_chapters）：" + ", ".join(skipped))
     extra = {p.name for p in chapter_files(root / "zh", args.chapter)} - {p.name for p in sources}
     if extra:
         print("zh/ 里没有原文对应的文件（译者说明等可忽略）：" + ", ".join(sorted(extra)))
@@ -797,10 +866,11 @@ MARKER_NOTE_RE = re.compile(rf"[。！？，；”]*\s*{REF_PATTERN}")
 
 
 def find_citations(block):
-    """找出带注号或待核标记的引文，以及引号之外的待核标记。返回 (摘录, 注号, 是否有标记)。"""
-    if block.startswith(">") and (note_refs(block) or PENDING in block):
-        refs = note_refs(block)
-        return [(block, str(refs[0]) if refs else "", PENDING in block)]
+    """找出带注号或待核标记的引文，以及引号之外的待核标记。返回 (摘录, 注号, 待核标记有几处)。"""
+    quote = re.sub(r"^(?:\s*<!--.*?-->)+\s*", "", block, flags=re.S)       # 诗前面有 <!--诗-->
+    if quote.startswith(">") and (note_refs(quote) or PENDING in quote):
+        refs = note_refs(quote)
+        return [(quote, str(refs[0]) if refs else "", quote.count(PENDING))]
     found, covered = [], []
     for m in QUOTE_RE.finditer(block):
         tail = block[m.end():m.end() + 40]
@@ -828,6 +898,12 @@ def norm_space(text):
     return re.sub(r"\s+", "", text)
 
 
+def quote_core(text):
+    """引文的文字本身：去掉引用符号、注号、待核标记、注释和空白，用来认是不是同一条、还在不在正文里。"""
+    text = re.sub(r"^[ \t]*(?:>[ \t]?)+", "", re.sub(r"<!--.*?-->", "", text, flags=re.S), flags=re.M)
+    return norm_space(strip_refs(text).replace(PENDING, ""))
+
+
 def load_ledger(root):
     path = Path(root) / "audit" / "citations.json"
     if not path.exists():
@@ -839,14 +915,26 @@ def cmd_audit_scan(args):
     root = Path(args.project)
     path, ledger = load_ledger(root)
     records = ledger.setdefault("records", [])
-    known = set()
+    known = {}                              # (文件, 段) → 已有记录的摘录和替换文字
     for record in records:
-        known.add((record["file"], record.get("anchor"), norm_space(record.get("excerpt", ""))))
-        if record.get("replacement"):
-            known.add((record["file"], record.get("anchor"), norm_space(record["replacement"])))
+        for value in (record.get("excerpt"), record.get("replacement")):
+            if value and quote_core(value):
+                known.setdefault((record["file"], record.get("anchor")), set()).add(quote_core(value).strip("“”"))
+
+    def seen_before(key, excerpt):
+        core = quote_core(excerpt).strip("“”")
+        have = known.setdefault(key, set())
+        # 引文块按整块摘录，台账里的替换文字常常只抄了其中的原话，含在里面就算同一条
+        if core in have or excerpt.startswith(">") and any(len(h) >= 6 and h in core for h in have):
+            return True
+        have.add(core)
+        return False
     added = 0
     for zh_path in chapter_files(root / "zh", args.chapter):
-        chapter = parse_chapter(read_text(zh_path))
+        zh_text = read_text(zh_path)
+        if is_translator_page(zh_text):
+            continue
+        chapter = parse_chapter(zh_text)
         prefix = zh_path.name.split("_")[0]
         used = [int(r["id"].rsplit("-", 1)[1]) for r in records
                 if r.get("file") == zh_path.name and re.fullmatch(r".+-\d+", r.get("id", ""))]
@@ -856,17 +944,15 @@ def cmd_audit_scan(args):
         for anchor, block in items:
             is_note = anchor.startswith("note-")
             for excerpt, note, marked in find_citations(block):
-                key = (zh_path.name, anchor, norm_space(excerpt))
-                if key in known or (is_note and not marked):
+                if (is_note and not marked) or seen_before((zh_path.name, anchor), excerpt):
                     continue
-                known.add(key)
                 sequence += 1
                 added += 1
                 note = anchor[5:] if is_note else note
                 records.append({
                     "id": f"{prefix}-{sequence:02d}", "file": zh_path.name, "anchor": anchor, "note": note,
                     "excerpt": excerpt, "note_text": chapter["notes"].get(int(note), "") if note else "",
-                    "has_marker": marked, "status": "not_reviewed", "sources": [], "replacement": "",
+                    "has_marker": bool(marked), **({"markers": int(marked)} if marked > 1 else {}), "status": "not_reviewed", "sources": [], "replacement": "",
                     "research_note": "", "next_action": ""})
     write_json(path, ledger)
     print(f"新增 {added} 条，台账共 {len(records)} 条。没有注号的引文和间接转述要通读时手工补。")
@@ -915,7 +1001,7 @@ def cmd_audit_check(args):
             replacement = record.get("replacement", "")
             if status == "restored" and not replacement:
                 report.error(rid, "restored 需要写明替换后的文字（replacement）")
-            if replacement and norm_space(replacement) not in norm_space(texts[record["file"]]):
+            if replacement and quote_core(replacement) not in quote_core(texts[record["file"]]):
                 report.error(rid, f"replacement 没有出现在 {record['file']}：{replacement[:40]}")
         if status == "back_translated" and not (record.get("acceptance") or ledger.get("acceptances")):
             report.error(rid, "回译需要用户授权，请记入 acceptance 或 acceptances")
@@ -925,12 +1011,14 @@ def cmd_audit_check(args):
             report.error(rid, "尚未核查")
     expected = expected_markers(records)
     for name, text in texts.items():
+        if is_translator_page(text):        # 译者说明里解释这个标记，不是待核
+            continue
         actual = text.count(PENDING)
         if actual != expected.get(name, 0):
             report.error(name, f"{PENDING} 正文有 {actual} 处，台账应为 {expected.get(name, 0)} 处")
     counts = Counter(r.get("status") for r in records)
     print(f"台账共 {len(records)} 条：" + ("，".join(f"{k} {v}" for k, v in counts.items()) or "无"))
-    print(f"正文待核标记：{sum(t.count(PENDING) for t in texts.values())} 处")
+    print(f"正文待核标记：{sum(map(count_pending, texts.values()))} 处")
     return report.show(args.limit, args.json)
 
 
@@ -943,6 +1031,15 @@ def cmd_polish_start(args):
         print(f"已有基线：{read_text(pointer).strip()}。开始新一轮润色请加 --new-round。", file=sys.stderr)
         return 2
     (root / "polish").mkdir(exist_ok=True)
+    log = root / "polish" / "polish-log.json"
+    if pointer.exists() and log.exists():   # 上一轮的改动记录留底，不让新一轮盖掉
+        kept = log.with_name(f"polish-log-{Path(read_text(pointer).strip()).stem}.json")
+        log.replace(kept)
+        print(f"上一轮的改动记录存为 polish/{kept.name}")
+    _, ledger = load_ledger(root)
+    waiting = sum(r.get("status") == "not_reviewed" for r in ledger.get("records", []))
+    if waiting:
+        print(f"注意：台账还有 {waiting} 条引文没有核查。引文核查应放在润色之前，不然润色完的引文还要再换。")
     name = f"baseline-{datetime.now():%Y%m%d-%H%M%S}.zip"
     with zipfile.ZipFile(root / "polish" / name, "w", zipfile.ZIP_DEFLATED) as archive:
         files = chapter_files(root / "zh")
@@ -965,14 +1062,18 @@ def cmd_polish_check(args):
         return 2
     report = Report()
     baseline = read_text(pointer).strip()
-    edits, note_edits = [], []
+    edits, note_edits, checked = [], [], set()
     with zipfile.ZipFile(root / "polish" / baseline) as archive:
         names = set(archive.namelist())
+        for name in sorted(names):
+            if name.startswith(args.chapter or "") and not (root / "zh" / name).exists():
+                report.error(name, "基线里有这一章，zh/ 里没有了")
         for path in chapter_files(root / "zh", args.chapter):
             if path.name not in names:
                 report.warn(path.name, "基线里没有这个文件")
                 continue
-            old = parse_chapter(archive.read(path.name).decode("utf-8").replace("\r\n", "\n"))
+            checked.add(path.name)
+            old = parse_chapter(archive.read(path.name).decode("utf-8-sig").replace("\r\n", "\n"))
             new = parse_chapter(read_text(path))
             old_blocks, new_blocks = blocks_or_paragraphs(old), blocks_or_paragraphs(new)
             if list(old_blocks) != list(new_blocks):
@@ -999,11 +1100,18 @@ def cmd_polish_check(args):
     for record in ledger.get("records", []):
         if record.get("status") in ("restored", "verified_original") and record.get("replacement"):
             target = root / "zh" / record.get("file", "")
-            if target.exists() and norm_space(record["replacement"]) not in norm_space(read_text(target)):
+            if target.exists() and quote_core(record["replacement"]) not in quote_core(read_text(target)):
                 report.error(record["id"], "已落实的引文被改动了")
-    write_json(root / "polish" / "polish-log.json", {
+    log = root / "polish" / "polish-log.json"
+    all_edits, all_notes = edits, note_edits
+    if args.chapter and log.exists():       # 只查一章时，别的章的记录照留
+        previous = json.loads(read_text(log))
+        if previous.get("baseline") == baseline:
+            merge = lambda key, new: sorted([e for e in previous.get(key, []) if e["file"] not in checked] + new, key=lambda e: e["file"])
+            all_edits, all_notes = merge("edits", edits), merge("note_edits", note_edits)
+    write_json(log, {
         "baseline": baseline, "checked_at": datetime.now().isoformat(timespec="seconds"),
-        "changed_blocks": len(edits), "changed_notes": len(note_edits), "edits": edits, "note_edits": note_edits})
+        "changed_blocks": len(all_edits), "changed_notes": len(all_notes), "edits": all_edits, "note_edits": all_notes})
     print(f"相对基线改动 {len(edits)} 段、{len(note_edits)} 条注释，记录在 polish/polish-log.json")
     return report.show(args.limit, args.json)
 
@@ -1414,14 +1522,101 @@ def cmd_unmerge(args):
 
 # ---------- 进度 ----------
 
+REVIEWS = OrderedDict([("errors", "查实质错译"), ("recheck", "复核改过的段落"), ("proof", "通读校对")])
+
+
+def review_gaps(root, project):
+    """三道独立复核里还没有凭据的。凭据有两种：independent_review.py 的结果全部交回并裁决完；
+    或者 project.json 的 progress.reviews 里写了一句（{"proof": "子代理分三路通读，01—05"}，决定不做的写明“没做：……”）。"""
+    noted = (project.get("progress") or {}).get("reviews") or {}
+    gaps = []
+    for mode, name in REVIEWS.items():
+        if noted.get(mode):
+            continue
+        folder = Path(root) / "audit/review" / mode
+        if not (folder / "index.json").exists():
+            gaps.append(f"{name}（{mode}）没有记录")
+            continue
+        parts = [folder / f"{x['n']:02d}.json" for x in json.loads(read_text(folder / "index.json"))]
+        left = sum(not p.exists() for p in parts)
+        opinions = sum(len(json.loads(read_text(p))) for p in parts if p.exists())
+        table = folder / "核实表.csv"
+        if left:
+            gaps.append(f"{name}（{mode}）还有 {left}/{len(parts)} 份没交回")
+        elif opinions and not table.exists():
+            gaps.append(f"{name}（{mode}）有 {opinions} 条意见，还没汇成核实表")
+        elif opinions:
+            with open(table, encoding="utf-8-sig", newline="") as handle:
+                blank = sum(not (r.get("采纳") or "").strip() for r in csv.DictReader(handle))
+            if blank:
+                gaps.append(f"{name}（{mode}）还有 {blank} 条意见没裁决")
+    return gaps
+
+
+def translation_gaps(root, project):
+    """原文有、译文没有的章和段。"""
+    gaps = []
+    for path in chapter_files(Path(root) / "source" / "chapters"):
+        zh_path = Path(root) / "zh" / path.name
+        if not zh_path.exists():
+            if not untranslated_on_purpose(project, path):
+                gaps.append(f"{path.name} 没有译文")
+            continue
+        zh = parse_chapter(read_text(zh_path))["blocks"]
+        missing = [f"b{k}" for k in parse_chapter(read_text(path))["blocks"] if not zh.get(k)] if zh else []
+        if missing:
+            gaps.append(f"{path.name} 缺 {len(missing)} 段：{'、'.join(missing[:5])}{'……' if len(missing) > 5 else ''}")
+    return gaps
+
+
+def cmd_gaps(args):
+    """出书前还缺什么，每条一行。build_book.mjs 会调用，结果放进校验文件的 warnings。"""
+    root = Path(args.project)
+    project = load_project(root)
+    for line in translation_gaps(root, project):
+        print("译文不全：" + line)
+    for line in review_gaps(root, project):
+        print("独立复核：" + line)
+    return 0
+
+
+def build_states(root, project):
+    """两份成品各是什么情况：[(版本名, 文件名, 状态)]。状态为空串表示是最新的并且通过了校验。"""
+    english = str(project.get("target_lang") or "").lower().startswith("en")
+    build = project.get("build") or {}
+    text_dir = Path(root) / (build.get("text_dir") or ("en" if english else "zh"))
+    now = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in chapter_files(text_dir)}
+    states = []
+    for label, suffix in (("完整版", ""), ("阅读版", "_Reading" if english else "_阅读版")):
+        record = Path(root) / "build" / f"validation{suffix}.json"
+        data = json.loads(read_text(record)) if record.exists() else {}
+        pdf = data.get("pdf") or ""
+        if not pdf or not (Path(root) / "build" / pdf).exists():
+            states.append((label, pdf, "没出"))
+            continue
+        hashes = data.get("chapterHashes") or {}
+        expected = {k: v for k, v in now.items() if k not in (data.get("readingExcluded") or [])}
+        if data.get("bytes") and data["bytes"] != (Path(root) / "build" / pdf).stat().st_size:
+            state = "和 build/ 里的校验文件对不上，不是同一次合成的"
+        elif data.get("status") != "passed":
+            state = "没通过校验"
+        elif hashes != expected:
+            state = "是旧的，出书以后译稿改过"
+        else:
+            state = ""
+        states.append((label, pdf, state))
+    return states
+
 def cmd_status(args):
     root = Path(args.project)
     project = load_project(root)
     sources = chapter_files(root / "source" / "chapters")
-    translated, partial = [], []
+    translated, partial, skipped = [], [], []
     for path in sources:
         zh_path = root / "zh" / path.name
         if not zh_path.exists():
+            if untranslated_on_purpose(project, path):
+                skipped.append(path)
             continue
         source_keys = list(parse_chapter(read_text(path))["blocks"])
         blocks = parse_chapter(read_text(zh_path))["blocks"]
@@ -1434,23 +1629,24 @@ def cmd_status(args):
     progress = project.get("progress", {})
     covers = [p.name for p in (root / "cover").glob("cover.*")] if (root / "cover").exists() else []
     backs = [p.name for p in (root / "cover").glob("back.*")] if (root / "cover").exists() else []
+    sources = [p for p in sources if p not in skipped]
     source_names = {p.name.split("_")[0] for p in sources}
-    polished = {str(c).split("_")[0] for c in progress.get("polished_chapters", [])} & source_names
-    builds = [p.name for p in (root / "build").glob("*.pdf")] if (root / "build").exists() else []
+    polished = {str(c).split("_")[0].zfill(2) for c in progress.get("polished_chapters", [])} & source_names
+    builds, reviews = build_states(root, project), review_gaps(root, project)
     print(f"书名：{project.get('title_source')} → {project.get('title_zh') or '（未定）'}")
     print(f"语言：{project.get('source_lang')} → {project.get('target_lang')}；体裁：{project.get('genre')}")
-    print(f"原文章节：{len(sources)}")
+    print(f"原文章节：{len(sources)}" + (f"（另有按设定不翻的：{'、'.join(p.name for p in skipped)}）" if skipped else ""))
     print(f"术语表：{len(glossary)} 条（" + "，".join(f"{k} {v}" for k, v in Counter(r.get('status') for r in glossary).items()) + "）")
     print(f"已译完：{len(translated)} 章；未译完：{len(partial)} 章" + (f"（{'; '.join(partial[:6])}）" if partial else ""))
     print(f"引文台账：{len(records)} 条" + ("（" + "，".join(f"{k} {v}" for k, v in audit.items()) + "）" if records else "") + f"，第 {ledger.get('round', 0)} 轮")
     print(f"已润色：{len(polished)} 章（来自 project.json 的 progress.polished_chapters）")
+    print("独立复核：" + ("；".join(reviews) or "三道都有记录"))
     merged = merged_status(root) if chapter_files(root / "zh") else "missing"
     print("合并 MD：" + {"missing": "未生成", "current": f"{MERGED_DIR}/{MERGED_NAME}，与逐章文件一致",
                        "stale": f"{MERGED_DIR}/{MERGED_NAME}，逐章文件较新，合成时会自动更新",
                        "edited": f"{MERGED_DIR}/{MERGED_NAME}，有人工修改还没写回"}[merged])
     print("封面：" + (", ".join(covers) or "无（合成时用自动文字封面）") + "；封底：" + (", ".join(backs) or "无"))
-    print("PDF：" + (", ".join(builds) or "无"))
-    both_built = any(n.endswith("_阅读版.pdf") for n in builds) and any(not n.endswith("_阅读版.pdf") for n in builds)
+    print("PDF：" + "；".join(f"{label} {pdf + ' ' if pdf else ''}{state or '最新，已通过校验'}" for label, pdf, state in builds))
     if len(sources) == 0:
         step = "整理原文 MD 并拆章（references/source-md.md）"
     elif not glossary:
@@ -1461,8 +1657,12 @@ def cmd_status(args):
         step = "引文核查（references/citation-audit.md）。没有引文的书运行 audit-scan 后把台账 round 设为 1 即可跳过"
     elif len(polished) < len(sources):
         step = "润色（references/polish.md）"
-    elif not covers or not backs or not both_built:
+    elif reviews:
+        step = "三道独立复核（references/polish.md）：" + "；".join(reviews) + "。不用脚本做的，做完在 project.json 的 progress.reviews 里记一句；决定不做的也写明，交付时告诉用户"
+    elif not covers or not backs or any(state == "没出" for _, _, state in builds):
         step = "封面、封底与合成，要出完整版和阅读版两份 PDF（references/assembly.md）"
+    elif any(state for _, _, state in builds):
+        step = "重新合成两份 PDF：" + "；".join(f"{label}{state}" for label, _, state in builds if state)
     else:
         step = "看 build/ 里的两个 validation 文件，目视检查后交付（references/assembly.md）"
     if merged == "edited":
@@ -1520,6 +1720,7 @@ def build_parser():
     p = add("check", cmd_check, "译文对原文校验")
     p.add_argument("project")
     p.add_argument("--chapter", help="文件名前缀，如 03")
+    p.add_argument("--final", action="store_true", help="合成前用：还有没译的章时报错")
     common(p)
 
     p = add("style", cmd_style, "翻译腔和 AI 腔信号")
@@ -1563,6 +1764,7 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true", help="只报告，不写入")
 
     add("status", cmd_status, "项目进度").add_argument("project")
+    add("gaps", cmd_gaps, "出书前还缺什么：没译的章段、没做的复核").add_argument("project")
     return parser
 
 
@@ -1582,8 +1784,8 @@ def _edit_scope(text, anchor):
     m = re.search(rf"^<!--{re.escape(anchor)}(?:\s+p\.[^>]*)?-->[ \t]*$", text, re.M)
     if not m:
         raise ValueError(f"找不到锚点 {anchor}")
-    nxt = re.compile(r"^(?:<!--b\d+(?:\s+p\.[^>]*)?-->|##\s)", re.M).search(text, m.end())
-    return m.end(), nxt.start() if nxt else len(text)
+    ends = [n.start() for n in (ANCHOR_RE.search(text, m.end()), NOTES_RE.search(text, m.end())) if n]
+    return m.end(), min(ends, default=len(text))      # 到下一段或注释区为止；段里的小标题也算在内
 
 
 def cmd_apply_edits(args):
@@ -1597,25 +1799,27 @@ def cmd_apply_edits(args):
     for i, e in enumerate(edits, 1):
         label = f"#{i} {e.get('file')} {e.get('anchor', '')}".rstrip()
         try:
+            if not e.get("old") or "new" not in e:
+                raise ValueError("要写明 old 和 new；确实要删掉一段文字，new 写成空串")
             path = _edit_target(root, e["file"])
             text = texts.get(path) or read_text(path)
             a, b = _edit_scope(text, e.get("anchor"))
         except (ValueError, KeyError, OSError) as err:
             errors.append(f"{label}：{err}")
             continue
-        old, new = e["old"], e.get("new", "")
+        old, new = e["old"], e["new"]
         scope = text[a:b]
         covered = set()
         if new and old in new:
             for m in re.finditer(re.escape(new), scope):
-                start = m.start() + new.index(old)
-                covered.add(start)
+                covered |= {m.start() + k.start() for k in re.finditer(f"(?={re.escape(old)})", new)}
         positions = [m.start() for m in re.finditer(re.escape(old), scope) if m.start() not in covered]
         if not positions and new and new in scope:
             skipped += 1
             continue
         if len(positions) != 1:
-            errors.append(f"{label}：旧文字出现 {len(positions)} 次（应为 1 次）：{old[:30]}")
+            hint = "。纯删除的条目重跑时分不清是删过了还是写错了：把前后几个字一起写进 old 和 new，就能重复运行" if not new and not positions else ""
+            errors.append(f"{label}：旧文字出现 {len(positions)} 次（应为 1 次）：{old[:30]}{hint}")
             continue
         p0 = a + positions[0]
         texts[path] = text[:p0] + new + text[p0 + len(old):]

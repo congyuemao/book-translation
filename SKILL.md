@@ -65,7 +65,7 @@ python <skill>/scripts/booktool.py inspect 原书.pdf
 - 主要成品是哪一份（无注释阅读版还是带注释完整版）。两份的取舍会冲突（比如长校注挤占版面），先问清以哪份为准；
 - 版式：普通书用默认书籍版式，另有书卷、海报、仿原书三套样式可选，出样张给用户挑（见 [assembly.md](references/assembly.md)）。杂志、小册子这类多栏、带照片和边栏的原书，问要不要复刻原版式（见 `assets/replica/README.md`），页码要不要和原书一一对应；
 - 字体：标题和封面有没有偏好或不想用的字体，能不能用系统自带的商业字体（微软雅黑等）；
-- 原书里的广告页、出版方介绍、订阅页：译不译、进不进书。可以另出一个带附录的版本；
+- 原书里的广告页、出版方介绍、订阅页：译不译、进不进书。可以另出一个带附录的版本。定了不译的，拆章后把文件名前缀写进 `project.json` 的 `skip_chapters`，不然进度和检查会一直当成漏译；
 - 用户的偏好，比如有没有指定的参考译本、角色语气、是否允许重写笑话。
 
 然后初始化项目目录。书名页上的副标题写进 `project.json` 的 `subtitle_source`、`subtitle_zh`：
@@ -115,7 +115,7 @@ python <skill>/scripts/booktool.py status .
 
 **各阶段按顺序做，润色是单独一步。** 初译时写得再顺，也不能当成润色做过；初译完先润色，再做独立复核。进下一阶段前先看上一阶段的产物在不在（润色看 `polish/` 有没有基线、`polished_chapters` 填了没有），有凭据才在任务清单上标完成。没填时，`status`、复核和合成脚本都会提醒。
 
-然后读 `project.json` 和 `logs/decisions.md`，再继续。每完成一章就更新 `project.json` 的 `progress`：`translated_chapters`、`polished_chapters` 填章节文件名前缀（如 `"03"`），`next` 写一句下一步。把这章定下的处理方式（比如某个笑话的改写）记入 `logs/decisions.md`。
+然后读 `project.json` 和 `logs/decisions.md`，再继续。每完成一章就更新 `project.json` 的 `progress`：`translated_chapters`、`polished_chapters` 填章节文件名前缀（如 `"03"`），`reviews` 记三道独立复核的情况（写法见 [polish.md](references/polish.md)），`next` 写一句下一步。把这章定下的处理方式（比如某个笑话的改写）记入 `logs/decisions.md`。
 
 ## 脚本一览
 
@@ -129,13 +129,14 @@ python <skill>/scripts/booktool.py status .
 | `source-check` | 查原文常见的 OCR 和提取问题 | 1 |
 | `terms` | 提取高频专名候选，并列出表里没有的 | 2 |
 | `glossary-check` | 检查术语表结构和冲突 | 2 |
-| `check` | 译文对原文：段落、注释、数字、术语、漏译；会原样印出的星号 | 3 起反复用 |
+| `check` | 译文对原文：段落、注释、数字、术语、漏译；会原样印出的星号。`--final` 时还有没译的章也算错误 | 3 起反复用 |
 | `style` | 翻译腔和 AI 腔信号统计 | 3、5 |
 | `audit-scan` / `audit-check` | 生成和校验引文台账 | 4 |
 | `polish-start` / `polish-check` | 润色前备份，润色后校验并生成改动记录 | 5 |
 | `merge` / `unmerge` | 合并全书中文 MD；把合并文件上的修改写回逐章文件 | 6 起 |
 | `apply-edits` | 按 JSON 清单批量改译文（落实核查结果、采纳复核意见），可重复运行，全有或全无 | 4 起 |
-| `status` | 全项目进度 | 随时 |
+| `gaps` | 出书前还缺什么：没译的章段、没做的独立复核 | 6 |
+| `status` | 全项目进度，包括三道复核有没有记录、两份 PDF 是不是旧的 | 随时 |
 
 命令里的 `--chapter 03` 是章节文件名前缀，有序言时它和书里的"第 N 章"不是一回事。`scripts/build_book.mjs` 负责合成 HTML 和 PDF，依赖和用法见 [assembly.md](references/assembly.md)。
 

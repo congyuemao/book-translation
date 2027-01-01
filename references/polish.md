@@ -109,7 +109,7 @@ python <skill>/scripts/booktool.py style . --chapter 03
    python <skill>/scripts/polish_tool.py lint . 07                 # 长句清单、翻译腔信号，同基线比
    ```
 
-   `apply` 拿每段同润色基线比，注号、作者出处、数字、引号内文字、引文块、已落实的引文有变化的段一律退回，不写入，并说明原因；其余的写回。它带文件锁，几个子代理可以同时改同一章的不同段。`lint` 把不计引文超过 50 字的句子都列出来：这些不是非拆不可，但每句都要单独看一遍，拆了明显更好就拆。先由主控亲手改一章当样稿，定下力度，再分给子代理。
+   `apply` 拿每段同现在的译文比，注号、作者出处、数字、引号内文字、引文块、已落实的引文，以及 `<!--诗-->`、`<!--原文：…-->` 这类标记有变化的段一律退回，不写入，并说明原因；其余的写回。改稿要照 `pairs` 刚打印出来的译文改，标记原样留着。它带文件锁，几个子代理可以同时改同一章的不同段。`lint` 把不计引文超过 50 字的句子都列出来：这些不是非拆不可，但每句都要单独看一遍，拆了明显更好就拆。先由主控亲手改一章当样稿，定下力度，再分给子代理。
 
 3. 每章（或每批）改完校验：
 
@@ -117,7 +117,7 @@ python <skill>/scripts/booktool.py style . --chapter 03
    python <skill>/scripts/booktool.py polish-check . --protect-quotes
    ```
 
-   它对比基线，检查：锚点和顺序不变；改过的段落数字不变；台账里已落实的引文还在；加了 `--protect-quotes` 时，每段引号内的文字不变；并把每处改动的前后文写进 `polish/polish-log.json`。**小说的对白在引号里，本来就要润色，不要加这个参数。**
+   它对比基线，检查：锚点和顺序不变；改过的段落数字不变；台账里已落实的引文还在；加了 `--protect-quotes` 时，每段引号内的文字不变；并把每处改动的前后文写进 `polish/polish-log.json`（加 `--chapter` 只查一章时，别的章的记录照留；开新一轮时，上一轮的存成 `polish-log-baseline-….json`）。**小说的对白在引号里，本来就要润色，不要加这个参数。**
 
 4. 全书改完再跑一遍 `check` 和 `audit-check`。
 
@@ -130,7 +130,7 @@ python <skill>/scripts/diff_review.py . --base baseline --en                 # �
 python <skill>/scripts/diff_review.py . --rev HEAD~3 --chapters 07 12       # 对比 git 某个版本
 ```
 
-默认写到 `build/改动对照.html`。事实核查、补注、勘误之后同样用它，用户最关心“改的是原文还是注释”。
+默认写到 `build/改动对照.html`。事实核查、补注、勘误之后同样用它，用户最关心“改的是原文还是注释”。删掉的段也会列出来；插注以后只是注号顺延的段落不列。
 
 把这几类选一些让用户过目，不用全部：替换了俗语或成语的段落、改写过的笑话、语气变化大的段落。用户的修改意见归纳成规则写进 `project.json`，再回头按规则看全书。
 
@@ -143,6 +143,12 @@ python <skill>/scripts/diff_review.py . --rev HEAD~3 --chapters 07 12       # �
 3. **分发前通读校对。** 只读中文，像出版社校对一样一字一句读完，注释也读。不润色，不改写，只找：错别字、漏字多字、读不通的句子、半角标点、引号括号书名号不成对、同一专名前后写法不一、注释和正文对不上、给读者看的注释离开上下文读不懂、年份数字前后矛盾。引文里的旧式用字（“那末”“底”）不改。
 
 主控逐条看回报再定，拿不准的交给用户。
+
+**做完要留凭据。** `status` 和合成脚本会查三道各有没有记录（第 1 道 `recheck`，第 2 道 `errors`，第 3 道 `proof`）。用下面的脚本做的，交回、裁决完就算；用子代理做的，在 `project.json` 的 `progress.reviews` 里记一句，用户决定不做的也写明：
+
+```json
+"reviews": {"recheck": "两路子代理，01—09 全部，2026-12-20", "errors": "同上，和第 1 道合做", "proof": "没做：用户自己校对"}
+```
 
 ### 用脚本分份复核
 
@@ -202,4 +208,4 @@ python <skill>/scripts/independent_review.py apply . --mode errors
 - 全书每章都对照原文读过一遍（`polished_chapters` 覆盖全部）；
 - 三道独立复核都做过，回报都处理了；没做的那几道已经明白告诉用户；
 - `polish-check`、`check`、`audit-check` 通过；
-- `polish/polish-log.json` 记录了所有改动。
+- `polish/` 里的 `polish-log*.json` 记录了各轮的所有改动。

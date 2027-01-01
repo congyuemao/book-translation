@@ -125,14 +125,17 @@ def chunk(entries, limit):
 
 def cmd_make(a, root, O):
     pj = root / "project.json"
-    if a.mode in ("recheck", "proof") and pj.exists():
-        done = {str(c).split("_")[0] for c in json.loads(pj.read_text(encoding="utf-8")).get("progress", {}).get("polished_chapters", [])}
-        left = [p.name.split("_")[0] for p in sorted((root / "source" / "chapters").glob("*.md")) if p.name.split("_")[0] not in done]
+    if pj.exists():
+        done = {str(c).split("_")[0].zfill(2) for c in json.loads(pj.read_text(encoding="utf-8")).get("progress", {}).get("polished_chapters", [])}
+        left = [p.name.split("_")[0] for p in booktool.chapter_files(root / "source" / "chapters", a.chapter)
+                if p.name.split("_")[0] not in done and (root / "zh" / p.name).exists()]
         if left:
             print(f"注意：这些篇目没有润色记录：{'、'.join(left)}。这一道要在润色之后做；没润色先做阶段 5，做过就补记 progress.polished_chapters")
     meta = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
     if a.mode == "recheck" and not a.rev:
         sys.exit("recheck 要加 --rev <改之前那次提交>")
+    if a.mode == "recheck" and subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", a.rev + "^{commit}"], capture_output=True).returncode:
+        sys.exit(f"git 里没有版本 {a.rev}。版本写错时每一段都会被当成刚改过的")
     intro, types = PROMPT[a.mode]
     known = root / "audit/review/known.md"
     head = intro.format(lang=LANG.get(meta.get("source_lang", ""), "外文")) + KEEP
@@ -152,9 +155,9 @@ def cmd_make(a, root, O):
         f.unlink()
     n, index, nosrc = 0, [], []
     for z in booktool.chapter_files(root / "zh", a.chapter):
-        zh = booktool.parse_chapter(z.read_text(encoding="utf-8"))
+        zh = booktool.parse_chapter(booktool.read_text(z))
         s = root / "source/chapters" / z.name
-        src = booktool.parse_chapter(s.read_text(encoding="utf-8")) if s.exists() else None
+        src = booktool.parse_chapter(booktool.read_text(s)) if s.exists() else None
         if src is None and a.mode in ("errors", "recheck"):
             nosrc.append(z.name)
             continue
@@ -281,7 +284,7 @@ def cmd_table(a, root, O):
         if not f.exists():
             missing.append(n)
             continue
-        ch = booktool.parse_chapter((root / "zh" / x["file"]).read_text(encoding="utf-8"))
+        ch = booktool.parse_chapter(booktool.read_text(root / "zh" / x["file"]))
         blocks = {label(k): b for k, b in booktool.blocks_or_paragraphs(ch).items()}
         for i, v in enumerate(json.loads(f.read_text(encoding="utf-8")), 1):
             sid = str(v.get("id", "")).strip("[] ")
@@ -312,6 +315,8 @@ def cmd_apply(a, root, O):
     edits = []
     for r in yes:
         e = {"file": f"zh/{r['文件']}", "old": r["现译"], "new": r["改为"].strip() or r["建议"], "why": r["理由"]}
+        if not e["new"].strip():
+            sys.exit(f"{r['编号']} 采纳了，却没有写改成什么（“建议”和“改为”都是空的），照做会把原句删掉。先在“改为”里写好。")
         if re.fullmatch(r"b\d+", r["段"]):
             e["anchor"] = r["段"]
         edits.append(e)

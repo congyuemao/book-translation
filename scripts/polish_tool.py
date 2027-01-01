@@ -15,8 +15,9 @@
     <!--b015-->
     ……
 
-apply 拿每段同润色基线比：注号、作者出处（全角括号里带 *缩写* 的）、数字、待核标记、
-引号内文字、引文块（> 开头）、台账里已落实的引文，任何一项变了就退回这一段，不写入。
+apply 拿每段同现在的译文比：注号、作者出处（全角括号里带 *缩写* 的）、数字、待核标记、
+引号内文字、引文块（> 开头）、<!--诗-->、<!--原文：…--> 这类标记、台账里已落实的引文，任何一项变了就退回这一段，不写入。
+（不同润色基线比：基线之后插的注、改正的数字，会被照旧稿写的改稿冲掉。长短变化仍同基线比。）
 台账里 status 为 not_applicable 的引文（英语原文等，译者自己译的）允许润色；restored、
 verified_original、back_translated 的一字不动。
 带文件锁，几个子代理可以同时改同一章的不同段。
@@ -31,6 +32,9 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import booktool  # noqa: E402
+
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
@@ -38,7 +42,6 @@ except Exception:
 
 ANCHOR = re.compile(r"<!--b(\d+)(?:\s+p\.([^\s>]+))?-->[ \t]*\n")
 PATCH_ANCHOR = re.compile(r"^<!--b(\d+)(?:\s+p\.[^\s>]+)?-->[ \t]*$", re.M)
-NOTES_HEAD = "\n## 注释与引用\n"
 PENDING = "【原文待核】"
 EDITABLE_STATUSES = {"not_applicable"}
 PROTECTED_STATUSES = {"restored", "verified_original", "back_translated"}
@@ -62,8 +65,8 @@ def chapter_file(root, base, prefix):
 
 
 def split(text):
-    i = text.find(NOTES_HEAD)
-    body, notes = (text, "") if i < 0 else (text[:i + 1], text[i + 1:])
+    head = booktool.NOTES_RE.search(text)        # 原文的注释区标题是 ## Notes
+    body, notes = (text[:head.start()], text[head.start():]) if head else (text, "")
     marks = list(ANCHOR.finditer(body))
     blocks = {}
     for k, m in enumerate(marks):
@@ -93,6 +96,8 @@ def inline_refs(t): return Counter(re.findall(r"（\*[^）]*）|\(\*[^)]*\)", t)
 def numbers(t): return Counter(re.findall(r"\d[\d,.]*\d|\d", re.sub(r"\[\d+\]", "", t)))
 def quotes(t): return Counter(norm(q) for q in re.findall(r"“([^”]*)”", re.sub(r"\[\d+\]", "", t)))
 def hanzi(t): return len(re.findall(r"[一-鿿]", t))
+def marks_in(t): return Counter(re.sub(r"\s+", "", m) for m in re.findall(r"<!--.*?-->", t, re.S))
+def unmark(t): return re.sub(r"<!--.*?-->", "", t, flags=re.S).strip()
 def emphasis(t): return Counter(re.findall(r"\*([^*\n]+)\*", t))
 
 
@@ -112,7 +117,8 @@ def is_free(q, free):
 
 
 def sentences(text):
-    if text.lstrip().startswith(">"):
+    text = unmark(text)
+    if text.startswith(">"):
         return []
     t = re.sub(r"（\*[^）]*）|\[\d+\]|\*", "", text)
     t = re.sub(r"“[^”]*[。！？…]”", "“”。", t)
@@ -125,7 +131,8 @@ def long_sentences(blocks, limit):
     return [(k, hanzi(s), s) for k, text in blocks.items() for s in sentences(text) if hanzi(s) >= limit]
 
 
-def check_block(key, old, new, keep, free):
+def check_block(key, old, new, base, keep, free):
+    """old：现在的译文；new：改稿；base：润色基线（只用来看长短）。"""
     errors, warnings = [], []
     if refs(old) != refs(new):
         errors.append(f"注号变了 {refs(old)} → {refs(new)}")
@@ -142,21 +149,22 @@ def check_block(key, old, new, keep, free):
         errors.append(f"引号内文字变了或丢了：{lost}")
     if (qn - qo) and not [q for q in (qo - qn).elements() if is_free(q, free)]:
         errors.append(f"多出了引号内容：{list((qn - qo).elements())}")
-    was_quote = old.lstrip().startswith(">")
-    if was_quote != new.lstrip().startswith(">"):
+    was_quote = unmark(old).startswith(">")
+    if was_quote != unmark(new).startswith(">"):
         errors.append("引文块标记 > 变了")
     if was_quote and norm(old) != norm(new) and not any(f[:12] in norm(old) for f in free):
         errors.append("引文块内容不能改")
     if old.startswith("#") != new.startswith("#"):
         errors.append("标题标记变了")
     for r in keep:
-        if r.get("anchor") == "b" + key and norm(r["replacement"]) not in norm(new):
+        if r.get("anchor") == "b" + key and booktool.quote_core(r["replacement"]) not in booktool.quote_core(new):
             errors.append(f"已落实的引文被改动：{r['replacement'][:30]}")
-    if "<!--" in new:
-        errors.append("段落里混进了锚点或注释标记")
+    if marks_in(old) != marks_in(new):
+        lost, added = marks_in(old) - marks_in(new), marks_in(new) - marks_in(old)
+        errors.append(f"标记变了：丢了 {list(lost.elements())}，多了 {list(added.elements())}。<!--诗-->、<!--原文：…--> 这类标记要原样留着")
     if emphasis(old) != emphasis(new):
         warnings.append("着重号（*）内容有变化")
-    ho, hn = hanzi(old), hanzi(new)
+    ho, hn = hanzi(unmark(base)), hanzi(unmark(new))
     if ho >= 40 and hn < ho * 0.8:
         warnings.append(f"明显变短 {ho}→{hn} 字，确认没有丢信息")
     if ho >= 40 and hn > ho * 1.3:
@@ -192,6 +200,8 @@ def cmd_apply(a):
         keep, free = ledger(a.project, path.name)
         patch = Path(a.patch).read_text(encoding="utf-8").replace("\r\n", "\n")
         marks = list(PATCH_ANCHOR.finditer(patch))
+        if not marks:
+            sys.exit(f"{a.patch} 里没有段号。每段前面要单独一行写 <!--b014-->，没有写入任何内容")
         written, rejected, warned = 0, [], []
         for k, m in enumerate(marks):
             key = m.group(1)
@@ -200,7 +210,7 @@ def cmd_apply(a):
             if key not in blocks or key not in base:
                 rejected.append((key, ["没有这个段号"]))
                 continue
-            errors, warnings = check_block(key, base[key][1], new, keep, free)
+            errors, warnings = check_block(key, blocks[key][1], new, base[key][1], keep, free)
             if errors:
                 rejected.append((key, errors))
                 continue
@@ -226,7 +236,7 @@ def cmd_lint(a):
     path = chapter_file(a.project, "zh", a.chapter)
     _, cur, _ = split(path.read_text(encoding="utf-8"))
     _, base, _ = split(baseline_text(a.project, path.name))
-    plain = lambda d: "\n".join(re.sub(r"“[^”]*”", "", v[1]) for v in d.values() if not v[1].startswith(">"))
+    plain = lambda d: "\n".join(re.sub(r"“[^”]*”", "", unmark(v[1])) for v in d.values() if not unmark(v[1]).startswith(">"))
     before, after = plain(base), plain(cur)
     changed = sum(1 for k in cur if k in base and cur[k][1] != base[k][1])
     print(f"{a.chapter}：改动 {changed}/{len(cur)} 段；汉字 {hanzi(before)}→{hanzi(after)}（不计引文）")

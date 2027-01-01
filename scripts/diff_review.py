@@ -9,6 +9,8 @@
 - --base：一个润色基线 zip（polish/baseline-*.zip）或一个装着旧版 zh/*.md 的目录；写 --base baseline 就是当前润色基线。
 按段落锚点对齐，只列有改动的段和注释。加 --en 会附上那段的英文原文，方便判断改得对不对。
 页面同时标出改动落在作者正文、引文（引号或引文块里）还是注释，用户最关心“改的是原文还是注释”。
+删掉的段、整章删掉的也列。插注、删注以后只是注号顺延的段落和注释不列，免得看着像改了正文。
+没有锚点的旧译稿按空行分段对（p001、p002……），中间加减过段落时后面的会跟着错位。
 """
 import argparse
 import difflib
@@ -19,18 +21,44 @@ import sys
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import booktool  # noqa: E402
+
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
-BLOCK = re.compile(r"<!--b(\d+)(?:\s+p\.[^\s>]+)?-->\n(.*?)(?=\n\n<!--b|\n\n##\s+注释与引用|\Z)", re.S)
-NOTE = re.compile(r"^(\d+)\. (.*)$", re.M)
+NUMBERED = re.compile(r"(?<!编者)(?<!译者)(?<!原)注\d+")
 
 
 def parse(text):
-    body, _, notes = text.partition("\n## 注释与引用\n")
-    return {k: v.strip() for k, v in BLOCK.findall(body + "\n\n")}, dict(NOTE.findall(notes))
+    chapter = booktool.parse_chapter(text)
+    blocks = {k if k.startswith("p") else "b" + k: v for k, v in booktool.blocks_or_paragraphs(chapter).items()}
+    return blocks, dict(chapter["notes"])
+
+
+def pair_notes(old, new):
+    """按内容给两边的注释配对，返回 [(旧注号, 新注号)]，没有对应的一边是 None。注号顺延不算改动。"""
+    a, b = list(old), list(new)
+    flat = lambda t: NUMBERED.sub("注#", booktool.norm_space(t))
+    pairs = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [flat(old[k]) for k in a], [flat(new[k]) for k in b], autojunk=False).get_opcodes():
+        left, right = a[i1:i2], b[j1:j2]
+        if op == "replace" and len(left) != len(right):     # 改了一条又插了一条：按相似程度配
+            rest = list(right)
+            for k in left:
+                best = max(rest, key=lambda n: difflib.SequenceMatcher(None, old[k], new[n]).ratio(), default=None)
+                if best is not None and difflib.SequenceMatcher(None, old[k], new[best]).ratio() >= .5:
+                    pairs.append((k, best))
+                    rest.remove(best)
+                else:
+                    pairs.append((k, None))
+            pairs += [(None, n) for n in rest]
+        else:
+            size = max(len(left), len(right))
+            pairs += list(zip(left + [None] * (size - len(left)), right + [None] * (size - len(right))))
+    return pairs
 
 
 def old_text(root, name, a):
@@ -43,8 +71,21 @@ def old_text(root, name, a):
                 return z.read(name).decode("utf-8") if name in z.namelist() else ""
         p = base / name
         return p.read_text(encoding="utf-8") if p.exists() else ""
-    r = subprocess.run(["git", "show", f"{a.rev}:zh/{name}"], cwd=root, capture_output=True)
+    r = subprocess.run(["git", "show", f"{a.rev}:./zh/{name}"], cwd=root, capture_output=True)   # ./：项目可能在仓库的子目录里
     return r.stdout.decode("utf-8") if r.returncode == 0 else ""
+
+
+def old_names(root, a):
+    if a.base:
+        base = Path(a.base)
+        if a.base == "baseline":
+            base = root / "polish" / (root / "polish" / "baseline.txt").read_text(encoding="utf-8").strip()
+        if base.suffix == ".zip":
+            with zipfile.ZipFile(base) as z:
+                return set(z.namelist())
+        return {p.name for p in base.glob("*.md")}
+    r = subprocess.run(["git", "ls-tree", "-z", "--name-only", a.rev, "zh/"], cwd=root, capture_output=True)
+    return {n.rsplit("/", 1)[-1] for n in r.stdout.decode("utf-8").split("\0") if n.endswith(".md")}
 
 
 def diff(a, b):
@@ -61,6 +102,9 @@ def diff(a, b):
 
 def where(old, new):
     """改动落在哪里：引文还是作者正文。"""
+    if booktool.strip_refs(old) == booktool.strip_refs(new):
+        return "只动了注号"
+    old, new = booktool.strip_refs(old), booktool.strip_refs(new)
     if old.lstrip().startswith(">"):
         return "引文块"
     quotes = lambda t: re.findall(r"“[^”]*”", t)
@@ -83,13 +127,14 @@ def main():
     ap.add_argument("--out", default="build/改动对照.html")
     a = ap.parse_args()
     root = Path(a.project)
-    files = sorted((root / "zh").glob("*.md"))
-    if a.chapters:
-        files = [f for f in files if f.name.split("_")[0] in a.chapters]
+    if not a.base and subprocess.run(["git", "rev-parse", "--verify", "-q", a.rev + "^{commit}"], cwd=root, capture_output=True).returncode:
+        sys.exit(f"git 里没有版本 {a.rev}（或者项目没有用 git）。改用 --base baseline 对比润色基线，或写对 --rev")
+    names = sorted({p.name for p in (root / "zh").glob("*.md")} | old_names(root, a))
+    files = [root / "zh" / n for n in names if not a.chapters or n.split("_")[0] in a.chapters]
     sections, total = [], {"段落": 0, "注释": 0}
     for f in files:
         before = old_text(root, f.name, a).replace("\r\n", "\n")
-        after = f.read_text(encoding="utf-8").replace("\r\n", "\n")
+        after = f.read_text(encoding="utf-8").replace("\r\n", "\n") if f.exists() else ""
         if before == after:
             continue
         ob, on = parse(before)
@@ -99,24 +144,34 @@ def main():
             sp = sorted((root / "source" / "chapters").glob(f.name.split("_")[0] + "_*.md"))
             if sp:
                 src, _ = parse(sp[0].read_text(encoding="utf-8"))
-        items = []
-        for k in nb:
-            o, n = ob.get(k, ""), nb[k]
-            if o == n:
+        items, pairs = [], pair_notes(on, nn)
+        moved = {o: n for o, n in pairs if o and n}
+        renumber = lambda t: booktool.NOTE_REF_RE.sub(lambda m: f"[{moved.get(int(m[1] or m[2]), '删')}]", t)
+        clean = lambda t: t.replace("\u2060", "")
+        order = list(nb)
+        for k in reversed([k for k in ob if k not in nb]):       # 删掉的段插回原来的位置
+            before_it = list(ob)[:list(ob).index(k)]
+            at = next((order.index(p) + 1 for p in reversed(before_it) if p in order), 0)
+            order.insert(at, k)
+        for k in order:
+            o, n = ob.get(k, ""), nb.get(k, "")
+            if o == n or (k in ob and k in nb and renumber(o) == n):
                 continue
             total["段落"] += 1
-            clean = lambda t: re.sub(r"⁠", "", t)
             en = f'<p class="en">{html.escape(src.get(k, ""))}</p>' if a.en and src.get(k) else ""
-            items.append(f'<article><h3>b{k}　<span class="tag">{where(o, n) if o else "新段"}</span></h3>'
+            tag = "新段" if k not in ob else "整段删去" if k not in nb else where(o, n)
+            items.append(f'<article><h3>{k}　<span class="tag">{tag}</span></h3>'
                          f'<div class="diff">{diff(clean(o), clean(n))}</div>{en}</article>')
-        for k in sorted(set(on) | set(nn), key=int):
-            o, n = on.get(k, ""), nn.get(k, "")
-            if o == n:
+        for k, j in pairs:
+            o, n = on.get(k, ""), nn.get(j, "")
+            # 注释里的“见注5”跟着顺延的不算改动；手工改成指向别的注，照样列出来
+            if k and j and NUMBERED.sub(lambda m: f"注{moved.get(int(m[0][1:]), '删')}", o) == n:
                 continue
             total["注释"] += 1
-            items.append(f'<article><h3>注 {k}　<span class="tag">注释</span></h3><div class="diff">{diff(o, n)}</div></article>')
+            tag = "新注" if not k else f"删去（原注 {k}）" if not j else "注释" if k == j else f"注释，原注 {k}"
+            items.append(f'<article><h3>注 {j or k}　<span class="tag">{tag}</span></h3><div class="diff">{diff(o, n)}</div></article>')
         if items:
-            sections.append(f"<h2>{html.escape(f.name)}</h2>" + "".join(items))
+            sections.append(f"<h2>{html.escape(f.name)}{'' if f.exists() else '（整章删去）'}</h2>" + "".join(items))
     label = f"基线 {a.base}" if a.base else f"git {a.rev}"
     page = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>译文改动对照</title><style>

@@ -24,6 +24,7 @@ import posixpath
 import re
 import shutil
 import sys
+import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -55,7 +56,7 @@ class Book:
         for ref in opf.find(f"{OPF}spine"):
             item = self.manifest.get(ref.get("idref"))
             if item is not None and "html" in item.get("media-type", ""):
-                self.spine.append((ref.get("idref"), posixpath.join(self.base, item.get("href")), ref.get("linear", "yes")))
+                self.spine.append((ref.get("idref"), posixpath.join(self.base, urllib.parse.unquote(item.get("href"))), ref.get("linear", "yes")))
 
     def read_xhtml(self, name):
         raw = self.zip.read(name).decode("utf-8", errors="replace")
@@ -118,8 +119,9 @@ class Converter:
                     wrapped, shift = f"[{inner.strip().strip('[]')}]", 1
                 else:
                     wrapped, shift = f"<{tag}>{inner}</{tag}>", 5
-            elif tag == "a" and "noteref" in etype:
-                wrapped, shift = f"[{inner.strip().strip('[]')}]", 1
+            elif tag == "a" and ("noteref" in etype or "#" in (child.get("href") or "") and re.fullmatch(r"<sup>\s*\[?\d+\]?\s*</sup>", inner.strip())):
+                # 注号的上标写在链接里面（<a><sup>1</sup></a>）和写在外面的都有
+                wrapped, shift = f"[{re.sub(r'</?su[bp]>', '', inner).strip().strip('[]')}]", 1
             elif tag == "br":
                 wrapped, shift = "  \n", 0
             elif tag == "img":
@@ -135,7 +137,7 @@ class Converter:
         src = el.get("src") or el.get("{http://www.w3.org/1999/xlink}href") or ""
         if not src or not self.images_dir:
             return ""
-        path = posixpath.normpath(posixpath.join(posixpath.dirname(name), src))
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(name), urllib.parse.unquote(src)))
         try:
             data = self.book.zip.read(path)
         except KeyError:

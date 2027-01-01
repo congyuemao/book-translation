@@ -39,7 +39,7 @@ try:
 except Exception:
     pass
 
-BLOCK = re.compile(r"<!--b(\d+)(?:\s+p\.([^\s>]+))?-->\n(.*?)(?=\n\n<!--b|\n\n##\s+注释|\Z)", re.S)
+BLOCK = re.compile(r"<!--b(\d+)(?:\s+p\.([^\s>]+))?-->[ \t]*\n(.*?)(?=\n\s*<!--b\d|\n\s*##\s+(?:注释|Notes\b)|\Z)", re.S)
 norm = lambda s: re.sub(r"[\s⁠­]+", "", s)
 
 
@@ -79,6 +79,11 @@ def main():
     index_start = next((i for i in range(toc + 1, len(pages)) if re.match(r"^\D{0,40}?\d*索引", pages[i])), len(pages))
 
     zh_files, src_files = chapter_files(root, "zh"), chapter_files(root, "source/chapters")
+    for base, have in (("source/chapters", src_files), ("zh", zh_files)):
+        if a.prefix not in have:
+            sys.exit(f"{base} 里没有 {a.prefix}_*.md。" + ("先把原书索引整理成这个文件。" if base != "zh" else
+                     "先建 zh/" + src_files[a.prefix].name + "，只写第一段（和原文同号的锚点，加一行 # 索引），重新出一次完整版再跑："
+                     "目录里多了索引这一行，页码才是最终的。"))
     body_prefixes = [k for k in sorted(zh_files) if k in src_files and k != a.prefix]
 
     # 1. 中文段落 → PDF 页
@@ -152,7 +157,7 @@ def main():
     alias = {}
     gl = root / "glossary" / "glossary.csv"
     if gl.exists():
-        with open(gl, encoding="utf-8") as f:
+        with open(gl, encoding="utf-8-sig") as f:
             for row in csv.DictReader(f):
                 names = [row.get("zh", "")] + [x for x in (row.get("aliases_zh") or "").split("|") if x]
                 for n in names:

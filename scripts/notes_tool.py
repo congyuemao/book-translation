@@ -11,7 +11,7 @@ add：注号挂在锚定文字后面。锚定文字必须在该章正文里只�
 remove：删掉正文里的注号和对应注释。
 两者都会：顺延（或减一）后面的注号和注释编号；同步改注释里的“注N”“同注N”“见注N”；
 插注后紧跟的“同上”“中译文同上”改成“同注N”，免得指到新注上；删注时，引用了被删注释的
-交叉引用会列出来要你手工处理。“编者注373”“译者注”“原注”里的数字是书里的编号，不会动。
+交叉引用会列出来要你手工处理。引文台账（audit/citations.json）里记的注号一起顺延。“编者注373”“译者注”“原注”里的数字是书里的编号，不会动。
 
 lint：检查注号是否从 1 连续、注号和注释条数是否一致；注释里有没有写段号（读者看不到）；
 “同上”紧跟在读者注释后面（多半指错）；正文里注号放在句号后面（应放在标点前）。
@@ -24,6 +24,9 @@ import argparse
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import booktool  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -86,6 +89,27 @@ def renumber(notes, fn, insert_at=None, insert_text=None, drop=None):
     return "\n".join(out)
 
 
+def sync_ledger(root, name, fn, drop=None):
+    """台账用注号记位置（note、anchor 写 note-5）。注号顺延后台账不跟着改，再扫一遍就会多出重复的条目。"""
+    path, ledger = booktool.load_ledger(root)
+    changed = 0
+    for r in ledger.get("records", []):
+        if r.get("file") != name or not str(r.get("note") or "").isdigit():
+            continue
+        old = int(r["note"])
+        if old == drop:
+            print(f"  注意：台账 {r.get('id')} 记的就是这条注释，去台账里改掉它的 note 和 status")
+            continue
+        if fn(old) != old:
+            r["note"] = str(fn(old))
+            if r.get("anchor") == f"note-{old}":
+                r["anchor"] = f"note-{fn(old)}"
+            changed += 1
+    if changed:
+        booktool.write_json(path, ledger)
+        print(f"  台账里 {changed} 条的注号已顺延")
+
+
 def cmd_add(a):
     path = chapter(a.project, a.chapter)
     body, notes = load(path, create=True)
@@ -100,6 +124,7 @@ def cmd_add(a):
     notes = renumber(notes, shift, insert_at=k, insert_text=a.text)
     save(path, body, notes)
     print(f"{path.name}：插入注 {k}")
+    sync_ledger(a.project, path.name, shift)
     return 0
 
 
@@ -120,6 +145,7 @@ def cmd_remove(a):
     notes = renumber(notes, shift, drop=k)
     save(path, body, notes)
     print(f"{path.name}：删除注 {k}，后面的注号已减一")
+    sync_ledger(a.project, path.name, shift, drop=k)
     if pointing:
         print(f"  注意：这些注释引用了被删的注 {k}，要手工改：{[shift(n) for n in pointing]}")
     if SAME.match(follower):
